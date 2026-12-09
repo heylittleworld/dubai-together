@@ -70,13 +70,14 @@ const money = v => number(v.amount, 0.01, 1_000_000) && currencies.includes(v.cu
   && toFils(v.amount, v.rate) > 0;
 const split = v => person(v.payer) && number(v.share, 0, 100) && categories.includes(v.category);
 const files = v => Array.isArray(v) && v.length <= 6 && v.every(f => f && id(f.id) && str(f.name));
+const location = point => point === undefined || point && number(point.lat, -85.051128, 85.051128) && number(point.lng, -180, 180);
 const estimate = v => v === null || number(v, 0, 1_000_000);
 const source = v => (v.source === undefined || url(v.source)) && (v.checked === undefined || date(v.checked));
 const reviews = v => v === undefined || (Array.isArray(v) && v.length === 2 && v.every(r => r === null || (
   r && ['', 'Стоит того', 'Не стоит', 'Под вопросом'].includes(r.verdict) && Number.isInteger(r.rating)
     && number(r.rating, 0, 5) && str(r.comment, 1000)
 )));
-const record = v => v && id(v.id) && str(v.title) && !!v.title.trim() && date(v.date)
+const record = v => v && id(v.id) && str(v.title) && !!v.title.trim() && date(v.date) && location(v.location)
   && str(v.note, 2000) && files(v.files);
 const rows = (items, validate) => Array.isArray(items) && items.length <= 1000
   && new Set(items.map(item => item?.id)).size === items.length
@@ -112,8 +113,8 @@ export function validTrip(trip) {
       && (!v.wishId || id(v.wishId)) && source(v) && str(v.travel, 80) && typeof v.done === 'boolean'
       && (v.food === undefined || typeof v.food === 'boolean'))
     && rows(trip.bookings, v => ['Отель', 'Авиабилет', 'Трансфер', 'Экскурсия', 'Другое'].includes(v.kind)
-      && date(v.end) && (!v.date || !v.end || v.date <= v.end) && time(v.time)
-      && str(v.address) && str(v.reference) && url(v.link) && str(v.luggage)
+      && date(v.end) && (!v.date || !v.end || v.date <= v.end) && time(v.time) && (v.endTime === undefined || time(v.endTime))
+      && str(v.address) && str(v.reference) && url(v.link) && (v.mapUrl === undefined || url(v.mapUrl)) && str(v.luggage)
       && typeof v.paid === 'boolean' && (v.paidDate === undefined || date(v.paidDate))
       && (v.free === undefined || typeof v.free === 'boolean') && split(v)
       && (v.amount !== 0 ? !v.free && money(v) : (!v.paid || v.free) && currencies.includes(v.currency) && v.rate === 1))

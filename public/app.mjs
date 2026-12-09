@@ -1,0 +1,970 @@
+import { categories, currencies, finances, forecast, toFils } from './model.mjs';
+import { bookingDraft, isFood, planDraft } from './import.mjs';
+import { cloudFunctionUrl } from './config.mjs';
+import { locationFromLink, mountMap, validLocation } from './map.mjs';
+
+const appRoot = new URL('./', import.meta.url);
+const cloud = Boolean(cloudFunctionUrl);
+const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+const sessionKey = 'dubai-together-session:' + appRoot.pathname;
+const maxAttachmentMb = cloud ? 2 : 8;
+const maxImportMb = cloud ? 2 : 7;
+
+const app = document.querySelector('#app');
+const nav = document.querySelector('#nav');
+const profile = document.querySelector('#profile-label');
+const dialog = document.querySelector('#editor');
+const form = document.querySelector('#edit-form');
+const toast = document.querySelector('#toast');
+const tabs = [
+  ['home', '⌂', 'Главная'], ['expenses', '≋', 'Расходы'], ['route', '◷', 'Маршрут'],
+  ['map', '◇', 'Карта'], ['bookings', '□', 'Брони'], ['profile', '○', 'Профиль'],
+];
+const labels = { expenses: 'Расход', transfers: 'Перевод', route: 'Событие', bookings: 'Бронирование', wish: 'Место' };
+const kinds = ['Отель', 'Авиабилет', 'Трансфер', 'Экскурсия', 'Другое'];
+const bookingCategory = { Отель: 'Проживание', Авиабилет: 'Перелёт', Трансфер: 'Транспорт', Экскурсия: 'Развлечения', Другое: 'Другое' };
+const format = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const displayDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', weekday: 'short', timeZone: 'UTC' });
+let state;
+let edit;
+let section = 'days';
+let expenseMode = 'all';
+let toastTimer;
+let writes = 0;
+let inviteLink = '';
+let mapView;
+let pointPicker;
+let activePin = '';
+let mapFilter = 'all';
+const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`;
+const fils = value => money(value / 100);
+const day = value => value ? displayDate.format(new Date(value + 'T00:00:00Z')) : '';
+const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dubai' }).format(new Date());
+const trip = () => state.trip;
+const page = () => tabs.some(([id]) => '#' + id === location.hash) ? location.hash.slice(1) : 'home';
+const button = (label, action, style = '', data = '') => `<button type="button" class="btn ${style}" data-action="${action}" ${data}>${escape(label)}</button>`;
+const actionData = (type, id = '') => `data-type="${type}" data-id="${id}"`;
+const external = (url, label) => url ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
+const fileLinks = files => files?.length ? `<div class="files">${files.map(file => cloud
+  ? `<button type="button" class="file-link" data-action="download" data-id="${escape(file.id)}" data-name="${escape(file.name)}">${escape(file.name)}</button>`
+  : `<a href="/api/attachments/${escape(file.id)}">${escape(file.name)}</a>`).join('')}</div>` : '';
+const note = item => item.note ? `<p class="detail">${escape(item.note)}</p>` : '';
+const sorted = items => [...items].sort((a, b) => ((a.date || '9999') + (a.time || '99')).localeCompare((b.date || '9999') + (b.time || '99')));
+const totalPrice = item => item.price == null ? 'Цена уточняется' : item.price === 0 ? 'Бесплатно' : money(item.price);
+const research = query => 'https://www.google.com/search?q=' + encodeURIComponent(query);
+const maps = query => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(query);
+const locationOf = item => validLocation(item.location) ? item.location : locationFromLink(item.mapUrl || item.link);
+const mapLink = (type, item) => locationOf(item)
+  ? button('На карте', 'map-show', 'subtle', actionData(type, item.id))
+  : button('Отметить на карте', 'map-edit', 'subtle', actionData(type, item.id));
+
+async function apiFetch(path, method = 'GET', value) {
+  const headers = method === 'GET' ? {} : { 'X-Dubai-Request': '1' };
+  const url = cloud ? new URL(cloudFunctionUrl) : new URL('/api/' + path, appRoot);
+  if (cloud) {
+    if (url.protocol !== 'https:') throw new Error('В настройках нужен HTTPS-адрес облачной функции.');
+    url.searchParams.set('route', path);
+    const token = sessionStorage.getItem(sessionKey);
+    if (token) headers['X-Dubai-Session'] = token;
+  }
+  let body;
+  if (value instanceof File) {
+    headers['Content-Type'] = value.type;
+    headers['X-File-Name'] = encodeURIComponent(value.name);
+    body = value;
+  } else if (value !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(value);
+  }
+  const response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin' });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const messages = { 413: 'Файл превышает лимит сервера.', 504: 'Сервер не успел обработать запрос.' };
+    throw Object.assign(new Error(data.error || `${messages[response.status] || 'Сервер не смог обработать запрос.'} (HTTP ${response.status})`),
+      { status: response.status, data });
+  }
+  return response;
+}
+
+async function api(path, method, value) {
+  const data = await (await apiFetch(path, method, value)).json();
+  if (cloud && data.token) {
+    sessionStorage.setItem(sessionKey, data.token);
+    delete data.token;
+  }
+  return data;
+}
+
+function notify(text) {
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 4600);
+}
+
+function debtText(debt) {
+  const names = trip().settings.names;
+  if (!debt) return 'Расчёт закрыт';
+  return `${names[debt > 0 ? 1 : 0]} → ${names[debt > 0 ? 0 : 1]}`;
+}
+
+function summary(finance) {
+  return `<div class="summary" aria-label="Баланс поездки">
+    ${trip().settings.names.map((name, i) => `<div><span class="label">${escape(name)} · оплатила</span><strong>${fils(finance.paid[i])}</strong></div>`).join('')}
+    <div><span class="label">${escape(debtText(finance.debt))}</span><strong class="balance-text">${fils(Math.abs(finance.debt))}</strong></div>
+  </div>`;
+}
+
+function header(title, actions = '') {
+  return `<div class="section-head"><h1>${title}</h1><div class="actions">${actions}</div></div>`;
+}
+
+function panel(title, content, action = '') {
+  return `<section class="panel"><div class="section-head"><h2>${title}</h2>${action}</div>${content}</section>`;
+}
+
+function budget(finance) {
+  const planned = forecast(trip());
+  const settings = trip().settings;
+  const limit = toFils(settings.budget, 1);
+  const pending = planned.pending[0] + planned.pending[1];
+  const projected = finance.total + pending;
+  const rest = limit - projected;
+  const progress = limit ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
+  return panel('Бюджет поездки', `
+    <div class="grid budget-cards">
+      <div><span class="meta">Фактические расходы</span><strong>${fils(finance.total)}</strong></div>
+      <div><span class="meta">Ещё запланировано</span><strong>${fils(pending)}</strong></div>
+      <div><span class="meta">Прогноз на поездку</span><strong>${fils(projected)}</strong></div>
+    </div>
+    ${progress}
+    <p class="budget">${limit ? (rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)) : 'Общий лимит можно задать в профиле.'}</p>
+    ${planned.unknown ? `<p class="meta">Пока без цены · ${planned.unknown}. Эти записи ещё не учтены в прогнозе.</p>` : ''}
+    <div class="grid personal-cards">
+      ${settings.names.map((name, i) => {
+        const cap = toFils(settings.personal?.[i] || 0, 1);
+        const remaining = cap - finance.shares[i] - planned.pending[i];
+        return `<div><h3>${escape(name)}</h3>
+          <p>Доля в расходах · <strong>${fils(finance.shares[i])}</strong></p>
+          <p>Предстоит по плану · <strong>${fils(planned.pending[i])}</strong></p>
+          ${cap ? `<p>${remaining < 0 ? 'Выше личного лимита' : 'Свободно по прогнозу'} · <strong>${fils(Math.abs(remaining))}</strong></p>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`, button('Лимиты', 'settings', 'subtle'));
+}
+
+function home(finance) {
+  const settings = trip().settings;
+  const timeline = sorted(trip().route).filter(item => !item.done).slice(0, 3);
+  return `<div class="hero"><div class="hero-content">
+    <h1>${settings.name === 'Dubai Together' ? 'Dubai, together.' : escape(settings.name)}</h1>
+    <p>${settings.start ? day(settings.start) + (settings.end ? ' — ' + day(settings.end) : '') : 'Сроки поездки можно задать в профиле.'}</p>
+  </div></div>
+  ${summary(finance)}
+  <div class="sections">
+    ${budget(finance)}
+    ${panel('В маршруте', timeline.length ? timeline.map(item => `<article class="entry"><div><h3>${escape(item.title)}</h3><p class="meta">${day(item.date)} ${escape(item.time)} · ${totalPrice(item)}</p></div></article>`).join('') : '<p class="empty">Добавьте первые планы по дням.</p>', '<a href="#route">Открыть маршрут</a>')}
+    <div class="actions">${button('Добавить расход', 'edit', 'primary', actionData('expenses'))}${button('Добавить место', 'edit', 'subtle', actionData('wish'))}</div>
+  </div>`;
+}
+
+function expenseEntry(item, type) {
+  const transfer = type === 'transfers';
+  const booking = type === 'bookings';
+  const names = trip().settings.names;
+  const converted = item.currency === 'AED' ? '' : ' · ' + fils(toFils(item.amount, item.rate));
+  const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
+    : `${names[item.payer]} оплатила · ${item.category}`;
+  const entryDate = booking ? item.paidDate : item.date;
+  return `<article class="entry"><div>
+    <h3>${escape(item.title)}${booking ? ' <span class="tag">Бронь</span>' : ''}</h3>
+    <p class="meta">${escape(detail)}${entryDate ? ' · ' + day(entryDate) : ''}</p>
+    <p><strong>${money(item.amount, item.currency)}${converted}</strong></p>
+    ${!transfer ? `<p class="meta">${escape(names[0])} ${format.format(item.share)}% · ${escape(names[1])} ${format.format(100 - item.share)}%</p>` : ''}
+    ${note(item)}${fileLinks(item.files)}
+    </div><div class="actions">${button('Изменить', 'edit', 'subtle', actionData(type, item.id))}</div></article>`;
+}
+
+function expenses(finance) {
+  const modes = [['all', 'Все'], ['shared', 'Совместные'], ['personal', 'Личные']];
+  const entries = [
+    ...trip().expenses.map(item => ({ ...item, type: 'expenses' })),
+    ...trip().bookings.filter(item => item.paid && item.amount > 0).map(item => ({ ...item, date: item.paidDate || item.date, type: 'bookings' })),
+  ].filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
+  const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
+  return header('Расходы', button('Добавить расход', 'edit', 'primary', actionData('expenses'))) + summary(finance) + `
+    <div class="sections">
+      ${panel('Покупки и оплаты', `<div class="chips">${filters}</div>` + (entries.length ? sorted(entries).reverse().map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этом списке пока нет расходов.</p>'))}
+      ${panel('Взаиморасчёты', `<p>${escape(debtText(finance.debt))} · <strong>${fils(Math.abs(finance.debt))}</strong></p>` +
+        sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers')).join(''), button('Записать перевод', 'edit', 'subtle', actionData('transfers')))}
+      ${Object.keys(finance.byCategory).length ? panel('По категориям', Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="entry"><span>${escape(category)}</span><strong>${fils(amount)}</strong></div>`).join('')) : ''}
+    </div>`;
+}
+
+function dateList() {
+  const { start, end } = trip().settings;
+  if (!start) return [];
+  const dates = [];
+  const cursor = new Date(start + 'T00:00:00Z');
+  for (let i = 0; i < (end ? 60 : 4); i++) {
+    const iso = cursor.toISOString().slice(0, 10);
+    if (end && iso > end) break;
+    dates.push(iso);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
+function itineraryEntry(item) {
+  const expenses = trip().expenses.filter(expense => expense.routeId === item.id);
+  const cost = expenses.length ? 'Факт · ' + fils(expenses.reduce((total, expense) => total + toFils(expense.amount, expense.rate), 0)) : totalPrice(item);
+  const address = item.address || item.title + ' Dubai';
+  return `<article class="entry ${item.done ? 'finished' : ''}"><div>
+    <h3>${escape(item.title)}${foodItem(item) ? ' <span class="tag food-tag">Еда</span>' : ''}</h3>
+    <p class="meta">${cost}${item.travel ? ' · В дороге ' + escape(item.travel) : ''}</p>
+    ${item.address ? `<p>${escape(item.address)}</p>` : ''}
+    <div class="files">${mapLink('route', item)}${external(item.link || maps(address), 'Открыть в Google Maps')}${external(item.source, 'Источник цены')}${item.checked ? `<span class="meta">Проверено ${day(item.checked)}</span>` : ''}</div>
+    ${note(item)}${fileLinks(item.files)}
+    </div><div class="actions">
+    ${button(item.done ? 'Вернуть в планы' : 'Посетили', 'done', '', actionData('route', item.id))}
+    ${button('Изменить', 'edit', 'subtle', actionData('route', item.id))}
+    ${!expenses.length && item.price !== 0 ? button('Записать оплату', 'route-spend', 'subtle', actionData('route', item.id)) : ''}
+    </div></article>`;
+}
+
+const foodItem = item => item.food ?? isFood(item.title);
+
+function timelineItem(item) {
+  return `<li class="timeline-row ${foodItem(item) ? 'timeline-food' : ''}">
+    <div class="timeline-time">${item.time ? `<time datetime="${escape(item.time)}">${escape(item.time)}</time>` : '<span>Без времени</span>'}
+    ${item.endTime ? `<time class="timeline-end" datetime="${escape(item.endTime)}">${escape(item.endTime)}</time>` : ''}</div>
+    ${itineraryEntry(item)}</li>`;
+}
+
+function placeEntry(item) {
+  const reviews = item.reviews || [null, null];
+  const names = trip().settings.names;
+  const placed = trip().route.find(event => event.wishId === item.id);
+  const subject = [item.title, item.area, 'Dubai'].filter(Boolean).join(' ');
+  return `<article class="entry"><div>
+    <h3>${escape(item.title)}${foodItem(item) ? ' <span class="tag food-tag">Еда</span>' : ''}</h3>
+    <p class="meta">${item.area ? escape(item.area) + ' · ' : ''}${totalPrice(item)}${placed ? ' · В маршруте ' + day(placed.date) : ''}</p>
+    ${item.address ? `<p>${escape(item.address)}</p>` : ''}
+    <div class="files">${mapLink('wish', item)}${external(item.link || maps(subject), 'Открыть в Google Maps')}${external(research(subject + ' official ticket price'), 'Найти цены')}${external(item.source, 'Источник цены')}${item.checked ? `<span class="meta">Проверено ${day(item.checked)}</span>` : ''}</div>
+    ${note(item)}${fileLinks(item.files)}
+    <div class="reviews">${reviews.map((review, i) => review ? `<div><strong>${escape(names[i])}</strong>
+      <span class="meta">${review.verdict ? ' · ' + escape(review.verdict) : ''}${review.rating ? ' · ' + review.rating + '/5' : ''}</span>
+      ${review.comment ? `<p class="detail">${escape(review.comment)}</p>` : ''}</div>` : '').join('')}</div>
+    </div><div class="actions">
+    ${button(reviews[state.slot] ? 'Моё мнение' : 'Оценить', 'review', '', actionData('wish', item.id))}
+    ${button('Изменить', 'edit', 'subtle', actionData('wish', item.id))}
+    ${!placed ? button('В маршрут', 'plan-place', 'subtle', actionData('wish', item.id)) : ''}
+    </div></article>`;
+}
+
+function itinerary(finance) {
+  const dates = [...new Set([...dateList(), ...trip().route.map(item => item.date)])].sort();
+  const foodOnly = section === 'food';
+  const shownPlaces = foodOnly ? trip().wish.filter(foodItem) : trip().wish;
+  const shownDates = foodOnly ? dates.filter(date => trip().route.some(item => item.date === date && foodItem(item))) : dates;
+  const controls = `<div class="chips"><button class="chip" data-action="route-section" data-mode="days" aria-pressed="${section === 'days'}">По дням</button>
+    <button class="chip" data-action="route-section" data-mode="wish" aria-pressed="${section === 'wish'}">Вишлист</button>
+    <button class="chip" data-action="route-section" data-mode="food" aria-pressed="${foodOnly}">Еда</button></div>`;
+  const places = `<section class="panel"><div class="section-head"><h2>${foodOnly ? 'Где поесть' : 'Вишлист'}</h2>${button('Добавить место', 'edit', 'primary', actionData('wish') + (foodOnly ? ' data-food="true"' : ''))}</div>
+    <form id="place-search" class="find-place">
+      <label class="field">Поиск идей<input type="search" name="query" placeholder="${foodOnly ? 'Например, недорогие кафе в Deira' : 'Например, бесплатные места в Dubai Marina'}" required maxlength="200"></label>
+      <div class="actions"><button class="btn subtle" name="target" value="web">Искать в интернете</button><button class="btn subtle" name="target" value="maps">Искать на карте</button><button class="btn subtle" name="target" value="ai">Запрос для ИИ</button></div>
+      <label id="ai-prompt" class="field" hidden>Запрос для копирования<textarea readonly rows="5"></textarea></label>
+    </form>
+    ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : '<p class="empty">Сохраняйте сюда места, которые хотите обсудить.</p>'}
+  </section>`;
+  const dayIndex = shownDates.length ? `<div class="day-index" aria-label="Дни маршрута">${shownDates.map(date => {
+    const events = trip().route.filter(item => item.date === date && (!foodOnly || foodItem(item)));
+    const withTime = sorted(events.filter(item => item.time));
+    const range = withTime.length ? withTime[0].time + (withTime.length > 1 || withTime[0].endTime ? '–' + (withTime.at(-1).endTime || withTime.at(-1).time) : '') : '';
+    return `<button type="button" class="day-index-item" data-action="jump-day" data-date="${date}"><strong>${day(date)}</strong><span>${range || (events.length ? 'Без времени' : 'Свободно')}${events.length ? ' · ' + events.length : ''}</span></button>`;
+  }).join('')}</div>` : '';
+  const timeline = shownDates.length ? shownDates.map(date => {
+    const events = sorted(trip().route.filter(item => item.date === date && (!foodOnly || foodItem(item))));
+    const records = trip().expenses;
+    const known = events.filter(item => item.price != null && !records.some(expense => expense.routeId === item.id));
+    const paidToday = [...records.filter(expense => expense.date === date),
+      ...trip().bookings.filter(booking => booking.paid && booking.paidDate === date)];
+    const actual = paidToday.reduce((sum, expense) => sum + toFils(expense.amount, expense.rate), 0);
+    const plannedBookings = trip().bookings.filter(booking => !booking.paid && booking.date === date && (booking.amount || booking.free));
+    const plan = known.length || plannedBookings.length ? 'Планы дня · ' + fils(known.reduce((sum, item) => sum + toFils(item.price, 1), 0) +
+      plannedBookings.reduce((sum, booking) => sum + toFils(booking.amount, booking.rate), 0)) : '';
+    return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel">
+      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div></div>
+      ${events.length ? `<ol class="timeline">${events.map(timelineItem).join('')}</ol>` : '<p class="empty">День пока свободен.</p>'}
+      <div class="actions">${button('Добавить в этот день', 'edit', 'subtle', `${actionData('route')} data-date="${date}"${foodOnly ? ' data-food="true"' : ''}`)}</div>
+    </div></section>`;
+  }).join('') : `<p class="panel">${foodOnly ? 'Запланированные завтраки, обеды и ужины появятся здесь.' : 'Укажите начало поездки в профиле или добавьте событие с датой.'}</p>`;
+  const addEvent = button(foodOnly ? 'Запланировать еду' : 'Добавить событие', 'edit', 'primary', actionData('route') + (foodOnly ? ' data-food="true"' : ''));
+  const importPlan = button('Из скриншота', 'import', 'subtle', actionData('route'));
+  return header('Маршрут', section === 'days' ? addEvent + importPlan : foodOnly ? addEvent : '') +
+    summary(finance) + `<div class="sections">${controls}${section === 'days' ? dayIndex + timeline : foodOnly ? dayIndex + timeline + places : places}</div>`;
+}
+
+function bookings(finance) {
+  return header('Бронирования', button('Добавить бронь', 'edit', 'primary', actionData('bookings')) +
+    button('Из скриншота', 'import', 'subtle', actionData('bookings'))) + summary(finance) +
+    panel('Отель, рейсы и другие брони', trip().bookings.length ? sorted(trip().bookings).map(item =>
+      `<article class="entry"><div>
+      <h3>${escape(item.title)}</h3><p class="meta">${escape(item.kind)}${item.date ? ' · ' + day(item.date) : ''} ${escape(item.time)}${item.end ? ' — ' + day(item.end) : ''} ${escape(item.endTime || '')}</p>
+      <p>${item.amount ? money(item.amount, item.currency) : item.free ? 'Бесплатно' : 'Цена уточняется'} · ${item.paid ? 'Оплачено' : 'К оплате'}</p>
+      ${[item.address, item.reference && 'Бронь ' + item.reference, item.luggage && 'Багаж ' + item.luggage].filter(Boolean).map(value => `<p class="meta">${escape(value)}</p>`).join('')}
+      <div class="files">${mapLink('bookings', item)}${external(item.link, 'Открыть бронирование')}${item.address ? external(maps(item.address), 'Открыть в Google Maps') : ''}</div>${note(item)}${fileLinks(item.files)}
+      </div><div class="actions">${button('Изменить', 'edit', 'subtle', actionData('bookings', item.id))}</div></article>`).join('')
+      : '<p class="empty">Добавьте отель, авиабилеты, трансфер или экскурсию.</p>');
+}
+
+function mapMarkers() {
+  const entries = [];
+  for (const type of ['bookings', 'route', 'wish']) {
+    for (const item of trip()[type]) {
+      const location = locationOf(item);
+      if (!location) continue;
+      const food = type !== 'bookings' && foodItem(item);
+      entries.push({ key: type + ':' + item.id, id: item.id, section: type, type: food ? 'food' : type,
+        title: item.title, date: item.date, address: item.address, point: location });
+    }
+  }
+  return entries.filter(marker => mapFilter === 'all' || marker.section === mapFilter || marker.type === mapFilter);
+}
+
+function mapPage(finance) {
+  const filters = [['all', 'Все'], ['bookings', 'Брони'], ['route', 'Маршрут'], ['wish', 'Вишлист'], ['food', 'Еда']];
+  const markers = mapMarkers();
+  return header('Карта поездки') + summary(finance) + `<div class="sections">
+    <div class="chips map-filters">${filters.map(([id, name]) =>
+      `<button class="chip" data-action="map-filter" data-mode="${id}" aria-pressed="${mapFilter === id}">${name}</button>`).join('')}</div>
+    <section class="panel map-panel"><div id="trip-map" class="interactive-map"></div><div id="map-marker" class="map-marker-details" hidden></div></section>
+    ${markers.length ? panel('Точки поездки', `<div class="map-place-list">${markers.map(marker =>
+      `<button type="button" class="map-place" data-action="map-pin" data-id="${escape(marker.key)}"><strong>${escape(marker.title)}</strong><span>${escape(marker.address || labels[marker.section])}</span></button>`).join('')}</div>`)
+      : '<p class="panel">Выбери «Отметить на карте» в брони, событии или месте из вишлиста. Точка появится здесь.</p>'}
+  </div>`;
+}
+
+function selectMapMarker(marker, move) {
+  if (!marker) return;
+  activePin = marker.key;
+  if (move) mapView.focus(marker.point);
+  const details = document.querySelector('#map-marker');
+  details.hidden = false;
+  details.innerHTML = `<div><h3>${escape(marker.title)}</h3>${marker.address ? `<p class="meta">${escape(marker.address)}</p>` : ''}</div>
+    <div class="actions">${button('Открыть запись', 'edit', 'subtle', actionData(marker.section, marker.id))}
+    ${external(maps(marker.point.lat + ',' + marker.point.lng), 'Маршрут в Google Maps')}</div>`;
+}
+
+function settingsPage(finance) {
+  const settings = trip().settings;
+  const rates = currencies.slice(1).map(currency => settings.rates[currency] ? `1 ${currency} = ${formatRate(settings.rates[currency])} AED` : `${currency} · курс не задан`);
+  const share = state.joined ? '<p>Оба аккаунта подключены. Изменения синхронизируются при подключении к серверу.</p>' :
+    `<p>Приглашение можно использовать один раз в течение 24 часов.</p>${inviteLink ? `
+      <label class="field">Ссылка<input id="invite-link" readonly value="${escape(inviteLink)}"></label>
+      ${button('Скопировать', 'copy-invite', 'subtle')}
+      ${local && !cloud ? '<p class="meta">Этот адрес доступен только на текущем компьютере. Для другого телефона используйте опубликованное приложение.</p>' : ''}
+    ` : ''}`;
+  return header('Профиль', button('Выйти', 'logout', 'subtle')) + summary(finance) + `<div class="sections">
+    ${panel('Поездка и валюты', `<p>${escape(settings.names.join(' и '))}</p><p>${escape(rates.join(' · '))}</p><p class="meta">Курс фиксируется в записи при сохранении. Бюджет и взаиморасчёты ведутся в AED.</p>`, button('Настроить', 'settings', 'subtle'))}
+    ${budget(finance)}
+    ${panel('Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
+    ${panel('На главный экран', '<p>На iPhone откройте приложение в Safari и выберите «Поделиться» → «На экран Домой». В Chrome на Android откройте меню браузера и выберите установку приложения. Для телефона нужен адрес HTTPS.</p>')}
+    </div>`;
+}
+
+function render() {
+  mapView?.destroy();
+  mapView = undefined;
+  nav.hidden = !state?.trip;
+  profile.textContent = state?.trip?.settings.names[state.slot] || '';
+  if (!state?.trip) return renderAuth();
+  const currentPage = page();
+  nav.innerHTML = tabs.map(([id, icon, name]) => `<a href="#${id}" ${id === currentPage ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span>${name}</a>`).join('');
+  const finance = finances(trip());
+  app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
+  if (currentPage === 'map') {
+    const markers = mapMarkers();
+    mapView = mountMap(document.querySelector('#trip-map'), { markers, onMarker: marker => selectMapMarker(marker, false) });
+    if (activePin) requestAnimationFrame(() => { if (mapView) selectMapMarker(markers.find(marker => marker.key === activePin), true); });
+  }
+}
+
+const inviteToken = () => location.hash.match(/^#invite=([\w-]{43})$/)?.[1];
+
+function renderAuth() {
+  const invite = inviteToken();
+  const mode = invite ? 'join' : state?.setup ? 'setup' : 'login';
+  const title = { setup: 'Создать поездку', join: 'Присоединиться к поездке', login: 'Войти в поездку' }[mode];
+  app.innerHTML = `<div class="hero hero-small"><div class="hero-content"><h1>Dubai, together.</h1><p>Планы и бюджет путешествия вдвоём</p></div></div>
+    <section class="panel auth"><div class="section-head"><h2>${title}</h2></div>
+    <form id="auth" data-mode="${mode}">
+      <label class="field">Имя для входа<input name="login" autocomplete="username" minlength="2" maxlength="80" required></label>
+      <label class="field">Пароль<input name="password" type="password" minlength="10" maxlength="128" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required></label>
+      ${mode === 'setup' && state.setupCodeRequired ? '<label class="field">Код первичной настройки<input name="setupCode" type="password" maxlength="250" required></label>' : ''}
+      ${mode === 'login' ? '' : '<p class="meta">Пароль от 10 символов. Имя в поездке можно изменить в профиле.</p>'}
+      <p class="form-error" role="alert" hidden></p>
+      <button class="btn primary">${title}</button>
+    </form></section>`;
+}
+
+const field = (label, name, value = '', type = 'text', attrs = '') =>
+  `<label class="field">${escape(label)}<input name="${name}" type="${type}" value="${escape(value)}" ${attrs}></label>`;
+const select = (label, name, value, options) => `<label class="field">${escape(label)}<select name="${name}">${options.map(option => {
+  const [key, text] = Array.isArray(option) ? option : [option, option];
+  return `<option value="${escape(key)}" ${String(key) === String(value) ? 'selected' : ''}>${escape(text)}</option>`;
+}).join('')}</select></label>`;
+const textarea = (label, name, value, limit) => `<label class="field">${label}<textarea name="${name}" maxlength="${limit}">${escape(value)}</textarea></label>`;
+const checkbox = (label, name, value) => `<label class="field check"><input type="checkbox" name="${name}" ${value ? 'checked' : ''}>${label}</label>`;
+const pair = (a, b) => `<div class="grid">${a}${b}</div>`;
+const maxMoney = 'min="0" max="1000000" step="0.01"';
+const formatRate = rate => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 8 }).format(rate);
+const comments = v => v.reviews?.[state.slot] || {};
+const daysFrom = (start, delta) => {
+  const date = new Date(start + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + delta);
+  return date.toISOString().slice(0, 10);
+};
+
+function priceFields(item) {
+  return pair(field('Оценка на двоих, AED', 'price', item.price, 'number', maxMoney), field('Цена проверена', 'checked', item.checked, 'date'))
+    + field('Ссылка на источник цены', 'source', item.source, 'url', 'maxlength="1200"')
+    + '<p class="meta">Введите 0 для бесплатного места. Пустое поле оставит цену неизвестной.</p>';
+}
+
+function locationFields(item, type) {
+  const point = locationOf(item);
+  return `<details class="location-picker">
+    <summary>${point ? 'Точка на карте сохранена' : 'Отметить на общей карте'}</summary>
+    ${type === 'bookings' ? field('Ссылка на точку в Google Maps или OpenStreetMap', 'mapUrl', item.mapUrl, 'url', 'maxlength="1200"') : ''}
+    <div class="interactive-map editor-map"></div>
+    <div class="actions"><span class="meta" data-point-label>${point ? pointLabel(point) : 'Коснись карты, чтобы поставить точку.'}</span>
+      ${button('Убрать точку', 'map-clear', 'subtle')}
+      ${external(maps([item.address, item.title, 'Dubai'].filter(Boolean).join(' ')), 'Найти адрес в Google Maps')}</div>
+  </details>`;
+}
+
+const pointLabel = point => `Метка · ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
+
+function paymentFields(type, item) {
+  const names = trip().settings.names;
+  const booking = type === 'bookings';
+  const transfer = type === 'transfers';
+  return pair(field('Сумма', 'amount', item.amount, 'number', booking ? maxMoney : 'required min="0.01" max="1000000" step="0.01"'),
+    select('Валюта', 'currency', item.currency || 'AED', currencies)) +
+    pair(field('Сколько AED за 1 ед. валюты', 'rate', item.rate, 'number', 'min="0.000001" max="1000" step="any"'),
+      select(transfer ? 'Кто перевела' : 'Кто оплатила / оплатит', 'payer', item.payer ?? state.slot, names.map((name, i) => [i, name]))) +
+    (!transfer ? field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"') +
+      `<p class="meta">Остальное — доля «${escape(names[1])}». Для личной покупки укажите 100% или 0%.</p>` : '');
+}
+
+function createFields(type, item) {
+  const names = trip().settings.names;
+  if (type === 'settings') {
+    const settings = trip().settings;
+    return field('Название поездки', 'name', settings.name, 'text', 'required maxlength="80"') +
+      pair(field('Начало', 'start', settings.start, 'date'), field('Конец', 'end', settings.end, 'date')) +
+      pair(field('Имя первой участницы', 'name0', names[0], 'text', 'required maxlength="45"'),
+        field('Имя второй участницы', 'name1', names[1], 'text', 'required maxlength="45"')) +
+      field('Общий лимит, AED', 'budget', settings.budget || '', 'number', 'min="0" max="10000000" step="0.01"') +
+      pair(...names.map((name, i) => field(`Личный лимит · ${name}, AED`, 'personal' + i, settings.personal?.[i] || '', 'number', 'min="0" max="10000000" step="0.01"'))) +
+      pair(...currencies.slice(1).map(currency => field(`AED за 1 ${currency}`, currency, settings.rates[currency] || '', 'number', 'min="0.000001" max="1000" step="any"')));
+  }
+  if (type === 'review') {
+    const mine = comments(item);
+    return select('Мнение', 'verdict', mine.verdict || '', [['', 'Без отметки'], 'Стоит того', 'Не стоит', 'Под вопросом']) +
+      select('Оценка', 'rating', mine.rating || 0, [[0, 'Без оценки'], ...[1, 2, 3, 4, 5].map(i => [i, `${i} из 5`])]) +
+      textarea('Комментарий', 'comment', mine.comment, 1000);
+  }
+  let html = field(type === 'wish' ? 'Название места' : 'Название', 'title', item.title, 'text', 'required maxlength="250"');
+  if (type === 'route' || type === 'bookings') {
+    if (type === 'bookings') html += select('Тип', 'kind', item.kind || kinds[0], kinds);
+    html += pair(field(type === 'route' ? 'День' : 'Дата начала', 'date', item.date, 'date', type === 'route' ? 'required' : ''),
+      field('Время начала', 'time', item.time, 'time'));
+    if (type === 'bookings') html += pair(field('Дата окончания', 'end', item.end, 'date'), field('Время окончания', 'endTime', item.endTime, 'time'));
+  } else if (type !== 'wish') {
+    html += field('Дата', 'date', item.date || today(), 'date', 'required');
+  }
+  if (type === 'wish') html += field('Район', 'area', item.area, 'text', 'maxlength="80"');
+  if (type === 'wish' || type === 'route') html += checkbox('Еда · кафе, ресторан или приём пищи', 'food', item.food ?? isFood(item.title || ''));
+  if (type === 'route') html += field('Время окончания', 'endTime', item.endTime, 'time');
+  if (['route', 'wish', 'bookings'].includes(type)) {
+    html += pair(field('Адрес', 'address', item.address, 'text', 'maxlength="250"'),
+      field(type === 'bookings' ? 'Ссылка на бронь' : 'Ссылка на карту', 'link', item.link, 'url', 'maxlength="1200"'));
+    html += locationFields(item, type);
+  }
+  if (type === 'route' || type === 'wish') html += priceFields(item);
+  if (type === 'route') html += pair(field('Время в дороге', 'travel', item.travel, 'text', 'maxlength="80" placeholder="Например, 25 мин"'),
+    field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"'));
+  if (type === 'bookings') html += pair(field('Номер брони или рейса', 'reference', item.reference, 'text', 'maxlength="250"'),
+    field('Багаж', 'luggage', item.luggage, 'text', 'maxlength="250"'));
+  if (type === 'expenses') html += select('Категория', 'category', item.category || 'Другое', categories);
+  if (['expenses', 'transfers', 'bookings'].includes(type)) html += paymentFields(type, item);
+  if (type === 'bookings') html += pair(checkbox('Оплачено', 'paid', item.paid), checkbox('Бесплатно', 'free', item.free)) +
+    field('Дата оплаты', 'paidDate', item.paidDate, 'date');
+  html += textarea('Заметка', 'note', item.note, 2000);
+  html += (item.files || []).map(file => checkbox('Оставить ' + escape(file.name), 'keep-' + file.id, true)).join('');
+  return html + `<label class="field">Фото или PDF<input type="file" name="files" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"></label>
+    <p class="meta">До 6 файлов по ${maxAttachmentMb} МБ.</p>`;
+}
+
+function setRate(useDefault) {
+  const currency = form.elements.currency;
+  if (!currency) return;
+  const rate = form.elements.rate;
+  rate.readOnly = currency.value === 'AED';
+  if (rate.readOnly || useDefault || !rate.value) rate.value = trip().settings.rates[currency.value] || '';
+}
+
+function setBookingLabels() {
+  if (!form.elements.kind) return;
+  const hotel = form.elements.kind.value === 'Отель';
+  const flight = form.elements.kind.value === 'Авиабилет';
+  const names = hotel ? ['Дата заезда', 'Заезд с', 'Дата выезда', 'Выезд до']
+    : flight ? ['Дата вылета', 'Вылет', 'Дата прилёта', 'Прилёт']
+    : ['Дата начала', 'Время начала', 'Дата окончания', 'Время окончания'];
+  for (const [i, fieldName] of ['date', 'time', 'end', 'endTime'].entries()) {
+    form.elements[fieldName].parentElement.firstChild.textContent = names[i];
+  }
+  form.elements.luggage.parentElement.hidden = !flight;
+}
+
+function openEditor(type, id, preset = {}) {
+  const key = type === 'review' ? 'wish' : type;
+  const existing = id ? trip()[key]?.find(item => item.id === id) : undefined;
+  if (id && !existing) return notify('Запись уже удалена.');
+  const item = existing || preset;
+  edit = { type, id, item, original: key === 'settings' ? trip().settings : existing, files: new Map(), point: locationOf(item) };
+  document.querySelector('#editor-title').textContent = type === 'settings' ? 'Настройки поездки'
+    : type === 'review' ? 'Моё мнение · ' + item.title : labels[type];
+  const source = preset.importText ? `<p class="meta">Проверь даты, адрес и сумму перед сохранением. Цену можно добавить позже.</p>
+    <details><summary>Исходный текст</summary><pre class="import-original">${escape(preset.importText)}</pre></details>` : '';
+  form.innerHTML = source + createFields(type, item) + `<p class="form-error" role="alert" hidden></p>
+    <div class="actions"><button class="btn primary" type="submit">Сохранить</button>
+    ${id && type !== 'review' ? button('Удалить', 'delete', 'danger') : ''}</div>`;
+  setRate(false);
+  setBookingLabels();
+  const picker = form.querySelector('.location-picker');
+  picker?.addEventListener('toggle', () => {
+    if (!picker.open || pointPicker) return;
+    pointPicker = mountMap(picker.querySelector('.editor-map'), {
+      selection: edit.point,
+      pick: point => { edit.point = point; picker.querySelector('[data-point-label]').textContent = pointLabel(point); },
+    });
+  });
+  dialog.showModal();
+  if (preset.showMap && picker) { picker.open = true; picker.scrollIntoView({ block: 'nearest' }); }
+}
+
+function openImport(target, original = '') {
+  edit = { type: 'import', target };
+  document.querySelector('#editor-title').textContent = target === 'route' ? 'Импорт плана' : 'Импорт бронирования';
+  form.innerHTML = `<p class="meta">Выберите PNG, JPG или одностраничный PDF до ${maxImportMb} МБ. Файл отправится на распознавание в Yandex Vision OCR. Можно сразу вставить текст.</p>
+    <label class="field">Скриншот или PDF<input name="image" type="file" accept="image/png,image/jpeg,application/pdf"></label>
+    ${target === 'route' ? field('Дата по умолчанию', 'date', trip().settings.start || today(), 'date', 'required') : ''}
+    ${textarea('Текст из документа или переписки', 'raw', original, 12000)}
+    <p class="form-error" role="alert" hidden></p><button class="btn primary" type="submit">Подготовить черновик</button>`;
+  if (!dialog.open) dialog.showModal();
+}
+
+function routeReview(rows, original) {
+  edit = { type: 'import-review', rows, original };
+  const rowFields = rows.map((row, i) => `<fieldset class="import-row">
+    <legend>${i + 1}. ${escape(row.title)}</legend>
+    ${checkbox('Включить в маршрут', 'include' + i, true)}
+    ${field('Название', 'title' + i, row.title, 'text', 'maxlength="250"')}
+    ${pair(field('Дата', 'date' + i, row.date, 'date'), field('Время', 'time' + i, row.time, 'time'))}
+    ${pair(field('Окончание', 'end' + i, row.endTime, 'time'), field('Оценка на двоих, AED', 'price' + i, row.price, 'number', maxMoney))}
+    ${checkbox('Еда', 'food' + i, row.food)}
+    </fieldset>`).join('');
+  document.querySelector('#editor-title').textContent = 'Проверьте события';
+  form.innerHTML = `<p class="meta">Отметьте нужные строки. Пустое время оставит событие без времени.</p>${rowFields}
+    <p class="form-error" role="alert" hidden></p>
+    <div class="actions"><button type="submit" class="btn primary">Добавить в маршрут</button>${button('К исходному тексту', 'import-back', 'subtle')}</div>`;
+}
+
+async function submitImport(event) {
+  event.preventDefault();
+  const active = edit;
+  const values = new FormData(form);
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = true;
+  try {
+    if (active.type === 'import') {
+      let raw = String(values.get('raw') || '').trim();
+      const image = values.get('image');
+      if (!raw && image?.size) {
+        if (image.size > maxImportMb * 1024 * 1024) throw new Error(`Файл должен быть не больше ${maxImportMb} МБ.`);
+        submit.textContent = 'Распознаём…';
+        raw = (await api('recognize', 'POST', image)).text;
+        form.elements.raw.value = raw;
+      }
+      if (!raw) throw new Error('Выберите файл или вставьте текст.');
+      if (active.target === 'route') {
+        const rows = planDraft(raw, values.get('date'), trip().settings.start);
+        if (!rows.length) throw new Error('Событий не найдено. Проверьте текст.');
+        routeReview(rows, raw);
+      } else {
+        dialog.close();
+        openEditor('bookings', undefined, { ...bookingDraft(raw, trip().settings.start || today()), importText: raw });
+      }
+      return;
+    }
+    const rows = active.rows.flatMap((row, i) => {
+      if (!values.has('include' + i)) return [];
+      const title = values.get('title' + i).trim();
+      const date = values.get('date' + i);
+      const time = values.get('time' + i);
+      const endTime = values.get('end' + i);
+      if (!title || !date) throw new Error('Укажите название и дату в строке ' + (i + 1) + '.');
+      if (endTime && (!time || endTime < time)) throw new Error('Проверьте время в строке ' + (i + 1) + '.');
+      const price = values.get('price' + i);
+      return [{ id: randomId(), title, date, time, endTime, price: price === '' ? null : Number(price), share: 50,
+        food: values.has('food' + i), note: '', files: [], address: '', link: '', source: '', checked: '', travel: '', done: false }];
+    });
+    if (!rows.length) throw new Error('Выберите хотя бы одно событие.');
+    await changeTrip(next => { next.route.push(...rows); });
+    dialog.close();
+    notify('Добавлено в маршрут · ' + rows.length);
+  } catch (error) { showError(form, error); }
+  finally {
+    submit.disabled = false;
+    if (active.type === 'import') submit.textContent = 'Подготовить черновик';
+  }
+}
+
+function showError(container, error) {
+  const element = container.querySelector('.form-error');
+  element.textContent = error.message || 'Не удалось сохранить. Проверьте подключение.';
+  element.hidden = false;
+}
+
+async function changeTrip(update) {
+  writes++;
+  try {
+    const next = structuredClone(trip());
+    update(next);
+    state = await api('trip', 'PUT', { rev: state.rev, trip: next });
+    render();
+  } catch (error) {
+    if (error.status === 409 && error.data?.trip) {
+      state = error.data;
+      render();
+    }
+    throw error;
+  } finally { writes--; }
+}
+
+function unchanged(key, id, original, type) {
+  const latest = key === 'settings' ? trip().settings : trip()[key].find(item => item.id === id);
+  if (type === 'review' && latest) {
+    return JSON.stringify(latest.reviews?.[state.slot]) === JSON.stringify(original.reviews?.[state.slot]);
+  }
+  return JSON.stringify(latest) === JSON.stringify(original);
+}
+
+async function saveEditor(event) {
+  event.preventDefault();
+  const submit = form.querySelector('[type=submit]');
+  submit.disabled = true;
+  const draft = edit;
+  const { type, id, item, original } = draft;
+  const key = type === 'review' ? 'wish' : type;
+  const data = new FormData(form);
+  const text = name => String(data.get(name) || '').trim();
+  const numeric = name => Number(text(name));
+  const optional = name => text(name) === '' ? null : numeric(name);
+  const fields = names => Object.fromEntries(names.map(name => [name, text(name)]));
+  try {
+    let update;
+    if (!unchanged(key, id, original, type)) throw new Error('Эта запись изменилась в другом окне. Откройте её заново.');
+    if (type === 'settings') {
+      const start = text('start');
+      const end = text('end') || (start ? daysFrom(start, 3) : '');
+      if ((end && !start) || (start && end < start)) throw new Error('Проверьте начало и конец поездки.');
+      const settings = { name: text('name'), start, end, names: [text('name0'), text('name1')], budget: numeric('budget'),
+        personal: [numeric('personal0'), numeric('personal1')], rates: { AED: 1, RUB: numeric('RUB'), USD: numeric('USD') } };
+      update = next => { next.settings = settings; };
+    } else if (type === 'review') {
+      const review = { verdict: text('verdict'), rating: numeric('rating'), comment: text('comment') };
+      const slot = state.slot;
+      update = next => {
+        const place = next.wish.find(place => place.id === id);
+        place.reviews ||= [null, null];
+        place.reviews[slot] = review.verdict || review.rating || review.comment ? review : null;
+      };
+    } else {
+      const record = { id: id || randomId(), ...fields(['title', 'note', 'date']), files: [] };
+      if (['expenses', 'transfers', 'bookings'].includes(type)) {
+        const amount = numeric('amount');
+        const currency = text('currency');
+        const rate = amount ? numeric('rate') : 1;
+        if (amount > 0 && !rate) throw new Error('Укажите курс к AED для этой записи.');
+        if (amount > 0 && toFils(amount, rate) < 1) throw new Error('Сумма после пересчёта меньше 0,01 AED.');
+        Object.assign(record, { amount, currency, rate, payer: numeric('payer') });
+        if (type !== 'transfers') record.share = numeric('share');
+      }
+      if (type === 'expenses') Object.assign(record, { category: text('category'), routeId: item.routeId || '' });
+      if (['route', 'wish', 'bookings'].includes(type)) Object.assign(record, fields(['address', 'link']));
+      if (['route', 'wish', 'bookings'].includes(type)) {
+        const mapUrl = type === 'bookings' ? text('mapUrl') : text('link');
+        const fromLink = locationFromLink(mapUrl);
+        const point = draft.point || (draft.pointCleared ? null : fromLink);
+        if (point) record.location = point;
+        if (type === 'bookings') record.mapUrl = mapUrl;
+      }
+      if (type === 'wish' || type === 'route') Object.assign(record, fields(['source', 'checked']), { price: optional('price') });
+      if (type === 'wish' || type === 'route') record.food = data.has('food');
+      if (type === 'wish') Object.assign(record, { area: text('area'), reviews: item.reviews || [null, null] });
+      if (type === 'route') {
+        Object.assign(record, fields(['time', 'endTime', 'travel']), { done: !!item.done, wishId: item.wishId || '', share: numeric('share') });
+        if (record.endTime && (!record.time || record.endTime < record.time)) throw new Error('Укажите время начала перед окончанием.');
+      }
+      if (type === 'bookings') {
+        Object.assign(record, fields(['time', 'endTime', 'end', 'kind', 'reference', 'luggage']),
+          { paid: data.has('paid'), free: data.has('free'), category: bookingCategory[text('kind')] });
+        if (record.paid) record.paidDate = text('paidDate') || today();
+        if (record.paid && !record.amount && !record.free) throw new Error('Укажите сумму оплаченной брони или отметьте, что она бесплатная.');
+        if (record.amount && record.free) throw new Error('У бесплатной брони оставьте сумму пустой.');
+      }
+      const inherited = (item.files || []).filter(file => data.has('keep-' + file.id));
+      const selected = data.getAll('files').filter(file => file.size);
+      if (inherited.length + selected.length > 6 || selected.some(file => file.size > maxAttachmentMb * 1024 * 1024)) {
+        throw new Error(`Можно прикрепить до 6 файлов по ${maxAttachmentMb} МБ.`);
+      }
+      for (const [index, file] of selected.entries()) {
+        const cacheKey = [index, file.name, file.size, file.lastModified].join('/');
+        if (!draft.files.has(cacheKey)) draft.files.set(cacheKey, await api('attachments', 'POST', file));
+        record.files.push(draft.files.get(cacheKey));
+      }
+      record.files.unshift(...inherited);
+      update = next => {
+        if (type === 'expenses' && !id && record.routeId && next.expenses.some(expense => expense.routeId === record.routeId)) {
+          throw new Error('Оплата этого события уже записана.');
+        }
+        if (type === 'route' && !id && record.wishId && next.route.some(event => event.wishId === record.wishId)) {
+          throw new Error('Место уже добавлено в маршрут.');
+        }
+        next[key] = id ? next[key].map(entry => entry.id === id ? record : entry) : [...next[key], record];
+      };
+    }
+    await changeTrip(update);
+    dialog.close();
+    notify('Сохранено');
+  } catch (error) { showError(form, error); }
+  finally { submit.disabled = false; }
+}
+
+function randomId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = bytes[6] & 15 | 64;
+  bytes[8] = bytes[8] & 63 | 128;
+  const hex = [...bytes].map(value => value.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+form.addEventListener('change', event => {
+  if (event.target.name === 'currency') setRate(true);
+  if (event.target.name === 'kind') setBookingLabels();
+  if (event.target.name === 'mapUrl' || event.target.name === 'link' && edit?.type !== 'bookings') {
+    const point = locationFromLink(event.target.value);
+    if (!point) return;
+    edit.point = point;
+    edit.pointCleared = false;
+    const label = form.querySelector('[data-point-label]');
+    if (label) label.textContent = pointLabel(point);
+    pointPicker?.setPoint(point);
+  }
+});
+form.addEventListener('submit', event => {
+  if (edit?.type === 'import' || edit?.type === 'import-review') return submitImport(event);
+  return saveEditor(event);
+});
+form.addEventListener('paste', event => {
+  if (edit?.type !== 'import') return;
+  const file = [...event.clipboardData.files].find(item => ['image/png', 'image/jpeg'].includes(item.type));
+  if (!file) return;
+  event.preventDefault();
+  const data = new DataTransfer();
+  data.items.add(file);
+  form.elements.image.files = data.files;
+  form.elements.image.focus();
+});
+document.querySelector('#close-editor').addEventListener('click', () => {
+  if (!form.querySelector('[type=submit]')?.disabled) dialog.close();
+});
+dialog.addEventListener('cancel', event => {
+  if (form.querySelector('[type=submit]')?.disabled) event.preventDefault();
+});
+dialog.addEventListener('close', () => {
+  if (dialog.open) return;
+  pointPicker?.destroy();
+  pointPicker = undefined;
+});
+
+app.addEventListener('submit', async event => {
+  const target = event.target;
+  event.preventDefault();
+  if (target.id === 'place-search') {
+    const query = new FormData(target).get('query').trim();
+    if (!query) return;
+    if (event.submitter?.value === 'ai') {
+      const field = document.querySelector('#ai-prompt');
+      const textarea = field.querySelector('textarea');
+      textarea.value = `Найди бюджетные варианты в Дубае для двух взрослых по запросу «${query}». Начни с бесплатных мест. Для каждого укажи район, ближайшее метро или автобус, часы, цену входа и транспорта на двоих в AED, ссылку на официальный источник и дату проверки. Отметь, где стоимость зависит от времени или не подтверждена. Сгруппируй места, до которых удобно добраться в один день.`;
+      field.hidden = false;
+      textarea.focus();
+      textarea.select();
+    } else {
+      window.open(event.submitter?.value === 'maps' ? maps(query) : research(query), '_blank', 'noopener,noreferrer');
+    }
+    return;
+  }
+  if (target.id !== 'auth') return;
+  const submit = target.querySelector('button');
+  submit.disabled = true;
+  try {
+    const fields = Object.fromEntries(new FormData(target));
+    state = await api(target.dataset.mode, 'POST', { ...fields, invite: inviteToken() });
+    history.replaceState(null, '', '#home');
+    render();
+  } catch (error) { showError(target, error); }
+  finally { submit.disabled = false; }
+});
+
+async function actions(event) {
+  const control = event.target.closest('button[data-action]');
+  if (!control || !state?.trip || control.disabled) return;
+  const { action, type, id, date, mode, food } = control.dataset;
+  try {
+    if (action === 'map-clear') {
+      edit.point = null;
+      edit.pointCleared = true;
+      const link = form.elements[edit.type === 'bookings' ? 'mapUrl' : 'link'];
+      if (link && locationFromLink(link.value)) link.value = '';
+      form.querySelector('[data-point-label]').textContent = 'Коснись карты, чтобы поставить точку.';
+      pointPicker?.setPoint(null);
+    }
+    if (action === 'map-edit') openEditor(type, id, { showMap: true });
+    if (action === 'map-show') {
+      mapFilter = 'all';
+      activePin = type + ':' + id;
+      if (page() === 'map') selectMapMarker(mapMarkers().find(marker => marker.key === activePin), true);
+      else location.hash = 'map';
+    }
+    if (action === 'map-filter') { mapFilter = mode; activePin = ''; render(); }
+    if (action === 'map-pin') selectMapMarker(mapMarkers().find(marker => marker.key === id), true);
+    if (action === 'download') {
+      control.disabled = true;
+      const file = await (await apiFetch('attachments/' + id)).blob();
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = control.dataset.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    }
+    if (action === 'settings') openEditor('settings');
+    if (action === 'import') openImport(type);
+    if (action === 'import-back') openImport('route', edit.original);
+    if (action === 'jump-day') {
+      const target = document.querySelector('#day-' + date);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'start' });
+    }
+    if (action === 'edit') {
+      const preset = { date: date || (type === 'route' ? trip().settings.start || today() : '') };
+      if (food === 'true') preset.food = true;
+      if (!id && type === 'transfers') {
+        const { debt } = finances(trip());
+        if (debt) Object.assign(preset, { payer: debt > 0 ? 1 : 0, amount: Math.abs(debt) / 100, title: 'Взаиморасчёт' });
+      }
+      openEditor(type, id, preset);
+    }
+    if (action === 'review') openEditor('review', id);
+    if (action === 'route-section') { section = mode; render(); }
+    if (action === 'expense-mode') { expenseMode = mode; render(); }
+    if (action === 'plan-place') {
+      const place = trip().wish.find(item => item.id === id);
+      const { title, price, address, link, source, checked, note, files } = place;
+      openEditor('route', undefined, { title, price, address, link, source, checked, note, files,
+        location: locationOf(place), food: foodItem(place), wishId: id, date: trip().settings.start || today() });
+    }
+    if (action === 'route-spend') {
+      const item = trip().route.find(item => item.id === id);
+      openEditor('expenses', undefined, { title: item.title, amount: item.price, share: item.share, routeId: id, date: item.date, category: foodItem(item) ? 'Еда' : 'Другое' });
+    }
+    if (action === 'done') {
+      control.disabled = true;
+      await changeTrip(next => {
+        const item = next.route.find(item => item.id === id);
+        if (item) item.done = !item.done;
+      });
+    }
+    if (action === 'delete' && confirm('Удалить эту запись из общей поездки?')) {
+      control.disabled = true;
+      if (!unchanged(edit.type, edit.id, edit.original)) throw new Error('Эта запись изменилась. Откройте её заново.');
+      await changeTrip(next => { next[edit.type] = next[edit.type].filter(item => item.id !== edit.id); });
+      dialog.close();
+      notify('Запись удалена');
+    }
+    if (action === 'invite') {
+      control.disabled = true;
+      const { invite } = await api('invite', 'POST');
+      inviteLink = new URL('#invite=' + invite, appRoot).href;
+      render();
+      document.querySelector('#invite-link').select();
+    }
+    if (action === 'copy-invite') {
+      const input = document.querySelector('#invite-link');
+      input.select();
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(inviteLink);
+        notify('Ссылка скопирована');
+      }
+    }
+    if (action === 'logout') {
+      await api('logout', 'POST');
+      if (cloud) sessionStorage.removeItem(sessionKey);
+      inviteLink = '';
+      state = { setup: false };
+      history.replaceState(null, '', appRoot.pathname);
+      render();
+    }
+  } catch (error) {
+    if (dialog.open) showError(form, error);
+    else notify(error.message || 'Не удалось выполнить действие.');
+  } finally { control.disabled = false; }
+}
+
+document.addEventListener('click', actions);
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+
+async function refresh() {
+  if (!state?.trip || dialog.open || writes || document.hidden || app.contains(document.activeElement) && document.activeElement.matches('input:not([readonly])')) return;
+  const previous = state;
+  try {
+    const next = await api('trip');
+    if (state !== previous || dialog.open || writes) return;
+    if (next.rev !== state.rev || next.joined !== state.joined) {
+      state = next;
+      render();
+    }
+  } catch (error) {
+    if (error.status === 401 && state === previous && !writes) { state = { setup: false }; render(); }
+  }
+}
+
+setInterval(refresh, cloud ? 15_000 : 4000);
+document.addEventListener('visibilitychange', refresh);
+try {
+  if (!local && !cloud) throw new Error('Для этой копии приложения ещё не задан адрес Yandex Cloud Functions.');
+  state = await api('session');
+  render();
+} catch (error) {
+  app.innerHTML = `<section class="panel"><h1>Сервер недоступен</h1><p>${escape(error.message)} <a href="./">Обновить страницу</a></p></section>`;
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('./sw.js', appRoot)).catch(() => {});

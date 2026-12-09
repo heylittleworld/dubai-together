@@ -31,6 +31,32 @@ function readDate(line, year) {
   return '';
 }
 
+function dateList(text, year) {
+  const candidates = text.matchAll(/20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[./-]\d{1,2}[./-](?:20\d{2}|\d{2})\b|\d{1,2}\s+[a-zа-яё]{3,12}\.?\s*(?:20\d{2})?|[a-z]{3,9}\s+\d{1,2}(?:,?\s+20\d{2})?/giu);
+  return [...new Set([...candidates].map(match => readDate(match[0], year)).filter(Boolean))].sort();
+}
+
+function hotelName(text, lines) {
+  const candidates = [];
+  for (const [index, line] of lines.entries()) {
+    if (/hotel|resort|apartments|гостиница|отель/i.test(line) && line.length > 8 && !/hotel booking|hotel name|бронирование отел/i.test(line)) {
+      if (/,\s*(?:opposite|opp\.?)$/i.test(line) && /station|станци/i.test(lines[index + 1] || '')) candidates.push(line + ' ' + lines[index + 1]);
+      else candidates.push(line);
+    }
+  }
+  candidates.push(...(text.match(/[^\n]{0,80}(?:\bHotel\b|\bResort\b|\bApartments\b)[^\n]{0,100}/gi) || []));
+  const name = candidates.find(line => line && !/booking confirmation|information about|политик|правила оплаты/i.test(line));
+  if (!name) return '';
+  return name.replace(/^(?:отель|hotel)\s*[:–-]\s*/i, '')
+    .split(/(?=,?\s*(?:пн|вт|ср|чт|пт|сб|вс),?\s+\d)|(?=\s+\d{1,2}\s+(?:янв|фев|мар|апр|мая|июн|июл|авг|сен|окт|ноя|дек))/iu)[0]
+    .trim().slice(0, 250);
+}
+
+function hotelAddress(text) {
+  const match = text.match(/(?:Адрес(?:\s+объекта\s+размещения)?|Property address|Hotel address|Address)\s*[:–-]?\s*(.+?)(?=\s+(?:Как добраться|Порядок проживания|Посмотреть все|Get directions|House rules|Check.in|Заезд)|$)/iu);
+  return match?.[1]?.trim().slice(0, 250) || '';
+}
+
 function readTime(line, pattern = clock) {
   const match = line.match(pattern);
   if (!match) return '';
@@ -55,26 +81,28 @@ function readPrice(line) {
 
 export function bookingDraft(text, seedDate) {
   const lines = linesOf(text);
+  const flat = lines.join(' ');
   const year = seedDate.slice(0, 4);
   const flights = [...new Set(text.match(/\b[A-Z][A-Z\d]\s?\d{2,4}\b/g) || [])].map(number => number.replace(' ', ''));
-  const flight = /авиабилет|посадочный|рейс|вылет|boarding pass|flight|departure/i.test(text) || flights.length > 0;
-  const hotel = /отель|гостиниц|размещени|заезд|выезд|check.?in|check.?out|hotel|resort|apartments/i.test(text);
+  const hotel = /проживание подтверждено|заезд|выезд|check.?in|check.?out|hotel|resort|apartments|гостиниц|отель/i.test(text);
+  const flight = /авиабилет|посадочный|рейс|вылет|boarding pass|\bflight\b/i.test(text) || !hotel && flights.length > 0;
   const kind = flight ? 'Авиабилет' : hotel ? 'Отель' : /трансфер|transfer/i.test(text) ? 'Трансфер' : /экскурс|tour/i.test(text) ? 'Экскурсия' : 'Другое';
-  const dates = [...new Set(lines.map(line => readDate(line, year)).filter(Boolean))].sort();
+  const dates = dateList(flat, year);
   const departures = lines.find(line => /вылет|departure|заезд|check.?in/i.test(line) && /:\s*\d/.test(line));
-  const time = (departures ? readTime(departures) : '') || lines.map(line => readTime(line)).find(Boolean) || '';
+  const labeledTime = label => readTime(flat.match(new RegExp('(?:' + label + ')\\s*[:–-]?\\s*(?:(?:с|до|после|from|until|after|by)\\s+)?((?:[01]?\\d|2[0-3])\\s*:\\s*[0-5]\\d(?:\\s*[ap]\\.?m\\.?)?)', 'iu'))?.[1] || '');
+  const time = flight ? labeledTime('вылет|departure') || (departures ? readTime(departures) : '') || lines.map(line => readTime(line)).find(Boolean) || ''
+    : labeledTime('заезд|check.?in');
+  const endTime = flight ? labeledTime('прил[её]т|arrival') : labeledTime('отъезд|выезд|check.?out');
   const costLines = lines.filter(line => /итого|всего|к оплате|оплачено|сумма|total|amount|price|paid|grand total/i.test(line));
   const prices = costLines.map(readPrice).filter(price => price.amount);
   const price = prices.length && prices.every(candidate => candidate.amount === prices[0].amount && candidate.currency === prices[0].currency) ? prices[0] : {};
-  const hotelLine = lines.find(line => /hotel|resort|apartments|гостиница|отель/i.test(line) && line.length > 8 && !/hotel booking|hotel name|бронирование отел/i.test(line));
   const codeLine = lines.find(line => /(?:PNR|booking (?:reference|number)|reservation (?:number|code)|номер брони|код бронирования)\s*[:#№-]?\s*[A-Z0-9-]{4,}/i.test(line));
   const code = codeLine?.match(/(?:PNR|booking (?:reference|number)|reservation (?:number|code)|номер брони|код бронирования)\s*[:#№-]?\s*([A-Z0-9-]{4,})/i)?.[1];
   const baggage = lines.find(line => /baggage|luggage|багаж/i.test(line) && /\d/.test(line));
-  const address = lines.find(line => /^(?:адрес|address)\s*[:–-]/i.test(line));
   return {
-    kind, title: flight ? (flights.length ? 'Рейс ' + flights.join(' / ') : '') : hotelLine?.replace(/^(?:отель|hotel)\s*[:–-]\s*/i, '').slice(0, 250) || '',
-    date: dates[0] || '', end: dates[1] || '', time, reference: (code || flights.join(' / ')).slice(0, 250),
-    luggage: baggage?.slice(0, 250) || '', address: address?.replace(/^[^:–-]+[:–-]\s*/, '').slice(0, 250) || '', ...price,
+    kind, title: flight ? (flights.length ? 'Рейс ' + flights.join(' / ') : '') : hotelName(text, lines),
+    date: dates[0] || '', end: dates[1] || '', time, endTime, reference: (code || (flight ? flights.join(' / ') : '')).slice(0, 250),
+    luggage: flight ? baggage?.slice(0, 250) || '' : '', address: hotelAddress(flat), ...price,
   };
 }
 
