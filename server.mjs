@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { initialTrip, validTrip, fileIds, foreignReviewChanged } from './public/model.mjs';
 import { recognizeImage } from './vision.mjs';
+import { makeDraft } from './assistant-ai.mjs';
 
 const dataDirectory = process.env.DUBAI_DATA_DIR || join(import.meta.dirname, 'local-data');
 mkdirSync(dataDirectory, { recursive: true });
@@ -39,6 +40,7 @@ const assets = new Map([
   ['/model.mjs', ['model.mjs', 'text/javascript; charset=utf-8']],
   ['/import.mjs', ['import.mjs', 'text/javascript; charset=utf-8']],
   ['/map.mjs', ['map.mjs', 'text/javascript; charset=utf-8']],
+  ['/assistant-input.mjs', ['assistant-input.mjs', 'text/javascript; charset=utf-8']],
   ['/config.mjs', ['config.mjs', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/sw.js', ['sw.js', 'text/javascript; charset=utf-8']],
@@ -174,6 +176,12 @@ async function request(req, res) {
     return send(res, 200, { invite });
   }
   if (path === '/api/trip' && method === 'GET') return send(res, 200, current(user.slot));
+  if (path === '/api/assistant' && method === 'POST') {
+    const { prompt } = await json(req, 4096);
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw problem(400, 'Опиши задачу в 1000 символах или короче.');
+    const date = JSON.parse(tripRow().data).settings.start || new Date().toISOString().slice(0, 10);
+    return send(res, 200, await makeDraft(prompt.trim(), date));
+  }
   if (path === '/api/recognize' && method === 'POST') {
     const mimeType = req.headers['content-type'];
     if (!['image/png', 'image/jpeg', 'application/pdf'].includes(mimeType)) {

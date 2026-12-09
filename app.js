@@ -2,6 +2,7 @@ import { categories, currencies, finances, forecast, toFils } from './model.js';
 import { bookingDraft, isFood, planDraft } from './import.js';
 import { cloudFunctionUrl } from './config.js';
 import { locationFromLink, mountMap, validLocation } from './map.js';
+import { localAssistant } from './assistant-input.js';
 
 const appRoot = new URL('./', import.meta.url);
 const cloud = Boolean(cloudFunctionUrl);
@@ -13,9 +14,11 @@ const maxImportMb = cloud ? 2 : 7;
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
 const profile = document.querySelector('#profile-label');
+const assistantButton = document.querySelector('#assistant-button');
 const dialog = document.querySelector('#editor');
 const form = document.querySelector('#edit-form');
 const toast = document.querySelector('#toast');
+const viewport = window.visualViewport;
 const tabs = [
   ['home', '⌂', 'Главная'], ['expenses', '≋', 'Расходы'], ['route', '◷', 'Маршрут'],
   ['map', '◇', 'Карта'], ['bookings', '□', 'Брони'], ['profile', '○', 'Профиль'],
@@ -36,6 +39,7 @@ let mapView;
 let pointPicker;
 let activePin = '';
 let mapFilter = 'all';
+let mapCamera;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`;
 const fils = value => money(value / 100);
@@ -301,15 +305,13 @@ function itinerary(finance) {
       <div class="actions">${button('Добавить в этот день', 'edit', 'subtle', `${actionData('route')} data-date="${date}"${foodOnly ? ' data-food="true"' : ''}`)}</div>
     </div></section>`;
   }).join('') : `<p class="panel">${foodOnly ? 'Запланированные завтраки, обеды и ужины появятся здесь.' : 'Укажите начало поездки в профиле или добавьте событие с датой.'}</p>`;
-  const addEvent = button(foodOnly ? 'Запланировать еду' : 'Добавить событие', 'edit', 'primary', actionData('route') + (foodOnly ? ' data-food="true"' : ''));
-  const importPlan = button('Из скриншота', 'import', 'subtle', actionData('route'));
-  return header('Маршрут', section === 'days' ? addEvent + importPlan : foodOnly ? addEvent : '') +
+  const addEvent = button(foodOnly ? 'Запланировать еду' : 'Добавить', foodOnly ? 'edit' : 'add-menu', 'primary', actionData('route') + (foodOnly ? ' data-food="true"' : ''));
+  return header('Маршрут', section === 'days' || foodOnly ? addEvent : '') +
     summary(finance) + `<div class="sections">${controls}${section === 'days' ? dayIndex + timeline : foodOnly ? dayIndex + timeline + places : places}</div>`;
 }
 
 function bookings(finance) {
-  return header('Бронирования', button('Добавить бронь', 'edit', 'primary', actionData('bookings')) +
-    button('Из скриншота', 'import', 'subtle', actionData('bookings'))) + summary(finance) +
+  return header('Бронирования', button('Добавить', 'add-menu', 'primary', actionData('bookings'))) + summary(finance) +
     panel('Отель, рейсы и другие брони', trip().bookings.length ? sorted(trip().bookings).map(item =>
       `<article class="entry"><div>
       <h3>${escape(item.title)}</h3><p class="meta">${escape(item.kind)}${item.date ? ' · ' + day(item.date) : ''} ${escape(item.time)}${item.end ? ' — ' + day(item.end) : ''} ${escape(item.endTime || '')}</p>
@@ -380,15 +382,20 @@ function render() {
   mapView = undefined;
   nav.hidden = !state?.trip;
   profile.textContent = state?.trip?.settings.names[state.slot] || '';
+  assistantButton.hidden = !state?.trip;
   if (!state?.trip) return renderAuth();
   const currentPage = page();
+  app.dataset.section = currentPage;
   nav.innerHTML = tabs.map(([id, icon, name]) => `<a href="#${id}" ${id === currentPage ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span>${name}</a>`).join('');
   const finance = finances(trip());
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
   if (currentPage === 'map') {
     const markers = mapMarkers();
-    mapView = mountMap(document.querySelector('#trip-map'), { markers, onMarker: marker => selectMapMarker(marker, false) });
-    if (activePin) requestAnimationFrame(() => { if (mapView) selectMapMarker(markers.find(marker => marker.key === activePin), true); });
+    mapView = mountMap(document.querySelector('#trip-map'), {
+      markers, view: mapCamera, onMarker: marker => selectMapMarker(marker, false),
+      onView: view => { mapCamera = view; },
+    });
+    if (activePin) requestAnimationFrame(() => { if (mapView) selectMapMarker(markers.find(marker => marker.key === activePin), false); });
   }
 }
 
@@ -418,7 +425,10 @@ const select = (label, name, value, options) => `<label class="field">${escape(l
 }).join('')}</select></label>`;
 const textarea = (label, name, value, limit) => `<label class="field">${label}<textarea name="${name}" maxlength="${limit}">${escape(value)}</textarea></label>`;
 const checkbox = (label, name, value) => `<label class="field check"><input type="checkbox" name="${name}" ${value ? 'checked' : ''}>${label}</label>`;
-const pair = (a, b) => `<div class="grid">${a}${b}</div>`;
+const pair = (a, b, style = '') => `<div class="grid form-pair ${style}">${a}${b}</div>`;
+const editorGroup = (name, body, tone = '') => body
+  ? `<details class="editor-extra ${tone}"><summary>${name}</summary><div class="editor-group-body">${body}</div></details>` : '';
+const editActions = content => `<div class="actions editor-actions">${content}</div>`;
 const maxMoney = 'min="0" max="1000000" step="0.01"';
 const formatRate = rate => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 8 }).format(rate);
 const comments = v => v.reviews?.[state.slot] || {};
@@ -428,17 +438,11 @@ const daysFrom = (start, delta) => {
   return date.toISOString().slice(0, 10);
 };
 
-function priceFields(item) {
-  return pair(field('Оценка на двоих, AED', 'price', item.price, 'number', maxMoney), field('Цена проверена', 'checked', item.checked, 'date'))
-    + field('Ссылка на источник цены', 'source', item.source, 'url', 'maxlength="1200"')
-    + '<p class="meta">Введите 0 для бесплатного места. Пустое поле оставит цену неизвестной.</p>';
-}
-
 function locationFields(item, type) {
   const point = locationOf(item);
   return `<details class="location-picker">
     <summary>${point ? 'Точка на карте сохранена' : 'Отметить на общей карте'}</summary>
-    ${type === 'bookings' ? field('Ссылка на точку в Google Maps или OpenStreetMap', 'mapUrl', item.mapUrl, 'url', 'maxlength="1200"') : ''}
+    ${field('Ссылка на точку', type === 'bookings' ? 'mapUrl' : 'link', type === 'bookings' ? item.mapUrl : item.link, 'url', 'maxlength="1200"')}
     <div class="interactive-map editor-map"></div>
     <div class="actions"><span class="meta" data-point-label>${point ? pointLabel(point) : 'Коснись карты, чтобы поставить точку.'}</span>
       ${button('Убрать точку', 'map-clear', 'subtle')}
@@ -452,12 +456,15 @@ function paymentFields(type, item) {
   const names = trip().settings.names;
   const booking = type === 'bookings';
   const transfer = type === 'transfers';
-  return pair(field('Сумма', 'amount', item.amount, 'number', booking ? maxMoney : 'required min="0.01" max="1000000" step="0.01"'),
-    select('Валюта', 'currency', item.currency || 'AED', currencies)) +
-    pair(field('Сколько AED за 1 ед. валюты', 'rate', item.rate, 'number', 'min="0.000001" max="1000" step="any"'),
-      select(transfer ? 'Кто перевела' : 'Кто оплатила / оплатит', 'payer', item.payer ?? state.slot, names.map((name, i) => [i, name]))) +
-    (!transfer ? field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"') +
-      `<p class="meta">Остальное — доля «${escape(names[1])}». Для личной покупки укажите 100% или 0%.</p>` : '');
+  const amount = pair(field('Сумма', 'amount', item.amount, 'number', booking ? maxMoney : 'required min="0.01" max="1000000" step="0.01"'),
+    select('Валюта', 'currency', item.currency || 'AED', currencies));
+  const rate = field('Курс к AED', 'rate', item.rate, 'number', 'min="0.000001" max="1000" step="any"');
+  const payer = select(transfer ? 'Кто перевела' : 'Кто заплатила', 'payer', item.payer ?? state.slot, names.map((name, i) => [i, name]));
+  const split = transfer ? '' : field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"');
+  const details = booking ? pair(payer, split) + checkbox('Бесплатно', 'free', item.free) + field('Дата оплаты', 'paidDate', item.paidDate, 'date')
+    : split + (type === 'expenses' ? select('Категория', 'category', item.category || 'Другое', categories) : '');
+  return amount + rate + (booking ? checkbox('Уже оплачено', 'paid', item.paid) : payer)
+    + editorGroup(booking ? 'Детали оплаты' : 'Доля и категория', details, 'editor-money');
 }
 
 function createFields(type, item) {
@@ -479,35 +486,37 @@ function createFields(type, item) {
       textarea('Комментарий', 'comment', mine.comment, 1000);
   }
   let html = field(type === 'wish' ? 'Название места' : 'Название', 'title', item.title, 'text', 'required maxlength="250"');
-  if (type === 'route' || type === 'bookings') {
-    if (type === 'bookings') html += select('Тип', 'kind', item.kind || kinds[0], kinds);
-    html += pair(field(type === 'route' ? 'День' : 'Дата начала', 'date', item.date, 'date', type === 'route' ? 'required' : ''),
-      field('Время начала', 'time', item.time, 'time'));
-    if (type === 'bookings') html += pair(field('Дата окончания', 'end', item.end, 'date'), field('Время окончания', 'endTime', item.endTime, 'time'));
+  if (type === 'bookings') {
+    html += select('Тип', 'kind', item.kind || kinds[0], kinds);
+    html += pair(field('Дата начала', 'date', item.date, 'date'), field('Дата окончания', 'end', item.end, 'date'), 'form-dates');
+    const times = pair(field('Время начала', 'time', item.time, 'time'), field('Время окончания', 'endTime', item.endTime, 'time'), 'form-dates');
+    html += item.time || item.endTime ? times : editorGroup('Время', times);
+  } else if (type === 'route') {
+    html += pair(field('День', 'date', item.date, 'date', 'required'), field('Время начала', 'time', item.time, 'time'), 'form-dates');
   } else if (type !== 'wish') {
     html += field('Дата', 'date', item.date || today(), 'date', 'required');
   }
-  if (type === 'wish') html += field('Район', 'area', item.area, 'text', 'maxlength="80"');
-  if (type === 'wish' || type === 'route') html += checkbox('Еда · кафе, ресторан или приём пищи', 'food', item.food ?? isFood(item.title || ''));
-  if (type === 'route') html += field('Время окончания', 'endTime', item.endTime, 'time');
+  if (type === 'wish' || type === 'route') {
+    html += pair(field('Оценка на двоих, AED', 'price', item.price, 'number', maxMoney),
+      checkbox('Место для еды', 'food', item.food ?? isFood(item.title || '')));
+  }
+  if (['expenses', 'transfers', 'bookings'].includes(type)) html += paymentFields(type, item);
   if (['route', 'wish', 'bookings'].includes(type)) {
-    html += pair(field('Адрес', 'address', item.address, 'text', 'maxlength="250"'),
-      field(type === 'bookings' ? 'Ссылка на бронь' : 'Ссылка на карту', 'link', item.link, 'url', 'maxlength="1200"'));
+    html += field('Адрес', 'address', item.address, 'text', 'maxlength="250"');
     html += locationFields(item, type);
   }
-  if (type === 'route' || type === 'wish') html += priceFields(item);
-  if (type === 'route') html += pair(field('Время в дороге', 'travel', item.travel, 'text', 'maxlength="80" placeholder="Например, 25 мин"'),
-    field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"'));
-  if (type === 'bookings') html += pair(field('Номер брони или рейса', 'reference', item.reference, 'text', 'maxlength="250"'),
-    field('Багаж', 'luggage', item.luggage, 'text', 'maxlength="250"'));
-  if (type === 'expenses') html += select('Категория', 'category', item.category || 'Другое', categories);
-  if (['expenses', 'transfers', 'bookings'].includes(type)) html += paymentFields(type, item);
-  if (type === 'bookings') html += pair(checkbox('Оплачено', 'paid', item.paid), checkbox('Бесплатно', 'free', item.free)) +
-    field('Дата оплаты', 'paidDate', item.paidDate, 'date');
-  html += textarea('Заметка', 'note', item.note, 2000);
-  html += (item.files || []).map(file => checkbox('Оставить ' + escape(file.name), 'keep-' + file.id, true)).join('');
-  return html + `<label class="field">Фото или PDF<input type="file" name="files" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"></label>
-    <p class="meta">До 6 файлов по ${maxAttachmentMb} МБ.</p>`;
+  let details = '';
+  if (type === 'bookings') details += field('Ссылка на бронь', 'link', item.link, 'url', 'maxlength="1200"');
+  if (type === 'wish') details += field('Район', 'area', item.area, 'text', 'maxlength="80"');
+  if (type === 'route' || type === 'wish') details += pair(field('Цена проверена', 'checked', item.checked, 'date'),
+    field('Ссылка на источник цены', 'source', item.source, 'url', 'maxlength="1200"'));
+  if (type === 'route') details += pair(field('Время окончания', 'endTime', item.endTime, 'time'), field('Время в дороге', 'travel', item.travel, 'text', 'maxlength="80"')) +
+    field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"');
+  if (type === 'bookings') details += pair(field('Номер брони или рейса', 'reference', item.reference, 'text', 'maxlength="250"'), field('Багаж', 'luggage', item.luggage, 'text', 'maxlength="250"'));
+  html += editorGroup('Детали записи', details + textarea('Заметка', 'note', item.note, 2000));
+  const files = (item.files || []).map(file => checkbox('Оставить ' + escape(file.name), 'keep-' + file.id, true)).join('');
+  return html + editorGroup('Вложения' + (item.files?.length ? ' · ' + item.files.length : ''),
+    files + `<label class="field">Фото или PDF до ${maxAttachmentMb} МБ<input type="file" name="files" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf"></label>`);
 }
 
 function setRate(useDefault) {
@@ -515,6 +524,7 @@ function setRate(useDefault) {
   if (!currency) return;
   const rate = form.elements.rate;
   rate.readOnly = currency.value === 'AED';
+  rate.parentElement.hidden = rate.readOnly;
   if (rate.readOnly || useDefault || !rate.value) rate.value = trip().settings.rates[currency.value] || '';
 }
 
@@ -541,9 +551,9 @@ function openEditor(type, id, preset = {}) {
     : type === 'review' ? 'Моё мнение · ' + item.title : labels[type];
   const source = preset.importText ? `<p class="meta">Проверь даты, адрес и сумму перед сохранением. Цену можно добавить позже.</p>
     <details><summary>Исходный текст</summary><pre class="import-original">${escape(preset.importText)}</pre></details>` : '';
-  form.innerHTML = source + createFields(type, item) + `<p class="form-error" role="alert" hidden></p>
-    <div class="actions"><button class="btn primary" type="submit">Сохранить</button>
-    ${id && type !== 'review' ? button('Удалить', 'delete', 'danger') : ''}</div>`;
+  form.innerHTML = source + createFields(type, item) + `<p class="form-error" role="alert" hidden></p>`
+    + editActions('<button class="btn primary" type="submit">Сохранить</button>' +
+      (id && type !== 'review' ? button('Удалить', 'delete', 'danger') : ''));
   setRate(false);
   setBookingLabels();
   const picker = form.querySelector('.location-picker');
@@ -554,19 +564,94 @@ function openEditor(type, id, preset = {}) {
       pick: point => { edit.point = point; picker.querySelector('[data-point-label]').textContent = pointLabel(point); },
     });
   });
-  dialog.showModal();
+  showEditor();
   if (preset.showMap && picker) { picker.open = true; picker.scrollIntoView({ block: 'nearest' }); }
+}
+
+function showEditor() {
+  dialog.scrollTop = 0;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+
+function adjustSheetForKeyboard() {
+  const typing = dialog.open && dialog.contains(document.activeElement)
+    && document.activeElement.matches('input:not([type=checkbox]), textarea');
+  const inset = typing && viewport && viewport.scale < 1.05
+    ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+  dialog.style.setProperty('--keyboard-inset', inset + 'px');
+}
+viewport?.addEventListener('resize', adjustSheetForKeyboard);
+viewport?.addEventListener('scroll', adjustSheetForKeyboard);
+dialog.addEventListener('focusin', adjustSheetForKeyboard);
+dialog.addEventListener('focusout', () => requestAnimationFrame(adjustSheetForKeyboard));
+
+function openAddMenu(type) {
+  edit = { type: 'add-menu' };
+  document.querySelector('#editor-title').textContent = type === 'bookings' ? 'Добавить бронь' : 'Добавить в маршрут';
+  form.innerHTML = `<div class="add-options">
+    ${button('Заполнить вручную', 'edit', 'subtle', actionData(type))}
+    ${button('Из скриншота или PDF', 'import', 'subtle', actionData(type))}
+    ${button('Описать помощнику', 'assistant', 'assistant-button', actionData(type))}
+  </div>`;
+  showEditor();
+}
+
+function openAssistant(type = '') {
+  edit = { type: 'assistant' };
+  const example = type === 'route' ? 'Запланируй 19 декабря в 18:00 прогулку по Marina' : 'Добавь бронь отеля Marina с 18–21 декабря за 640 AED';
+  document.querySelector('#editor-title').textContent = 'Помощник';
+  form.innerHTML = `<p class="meta">Опиши, что добавить в поездку, или спроси, где что находится.</p>
+    <label class="field">Сообщение<textarea name="prompt" rows="3" maxlength="1000" required placeholder="${escape(example)}"></textarea></label>
+    <div id="assistant-answer" class="assistant-answer" role="status" hidden></div>
+    <p class="form-error" role="alert" hidden></p>`
+    + editActions('<button class="btn primary" type="submit">Подготовить</button>');
+  showEditor();
+}
+
+async function submitAssistant(event) {
+  event.preventDefault();
+  const prompt = form.elements.prompt.value.trim();
+  if (!prompt) return;
+  const submit = form.querySelector('[type=submit]');
+  const answer = form.querySelector('#assistant-answer');
+  const date = trip().settings.start || today();
+  submit.disabled = true;
+  submit.textContent = 'Готовим…';
+  answer.hidden = true;
+  form.querySelector('.form-error').hidden = true;
+  try {
+    let result;
+    try { result = await api('assistant', 'POST', { prompt }); }
+    catch (error) {
+      if (![404, 502, 503].includes(error.status)) throw error;
+      result = { ...localAssistant(prompt, date), mode: 'quick' };
+    }
+    edit.draft = ['bookings', 'route', 'wish'].includes(result.type) && result.data ? result : null;
+    const clarification = result.mode === 'quick' ? '<p class="meta">Быстрый режим · черновик по тексту</p>' : '';
+    answer.innerHTML = clarification + (edit.draft
+      ? `<h3>${escape(result.data.title)}</h3><p class="meta">${escape([labels[result.type], day(result.data.date),
+        result.data.time, result.data.end ? day(result.data.end) : '', typeof result.data.amount === 'number' ? money(result.data.amount, result.data.currency)
+          : typeof result.data.price === 'number' ? money(result.data.price) : ''].filter(Boolean).join(' · '))}</p>
+        ${result.reply ? `<p>${escape(result.reply)}</p>` : ''}
+        ${button('Проверить и сохранить', 'assistant-review', 'primary')}`
+      : `<p>${escape(result.reply || 'Уточни, какую запись нужно добавить.')}</p>`);
+    answer.hidden = false;
+  } catch (error) { showError(form, error); }
+  finally { submit.disabled = false; submit.textContent = 'Подготовить'; }
 }
 
 function openImport(target, original = '') {
   edit = { type: 'import', target };
   document.querySelector('#editor-title').textContent = target === 'route' ? 'Импорт плана' : 'Импорт бронирования';
-  form.innerHTML = `<p class="meta">Выберите PNG, JPG или одностраничный PDF до ${maxImportMb} МБ. Файл отправится на распознавание в Yandex Vision OCR. Можно сразу вставить текст.</p>
-    <label class="field">Скриншот или PDF<input name="image" type="file" accept="image/png,image/jpeg,application/pdf"></label>
+  form.innerHTML = `<label class="field">Скриншот или одностраничный PDF до ${maxImportMb} МБ<input name="image" type="file" accept="image/png,image/jpeg,application/pdf"></label>
+    <p class="meta">Файл обрабатывает Yandex Vision OCR.</p>
     ${target === 'route' ? field('Дата по умолчанию', 'date', trip().settings.start || today(), 'date', 'required') : ''}
-    ${textarea('Текст из документа или переписки', 'raw', original, 12000)}
-    <p class="form-error" role="alert" hidden></p><button class="btn primary" type="submit">Подготовить черновик</button>`;
-  if (!dialog.open) dialog.showModal();
+    ${editorGroup('Вставить текст', textarea('Текст из документа или переписки', 'raw', original, 12000))}
+    <p class="form-error" role="alert" hidden></p>`
+    + editActions('<button class="btn primary" type="submit">Подготовить черновик</button>');
+  if (original) form.querySelector('.editor-extra').open = true;
+  showEditor();
 }
 
 function routeReview(rows, original) {
@@ -780,6 +865,7 @@ form.addEventListener('change', event => {
   }
 });
 form.addEventListener('submit', event => {
+  if (edit?.type === 'assistant') return submitAssistant(event);
   if (edit?.type === 'import' || edit?.type === 'import-review') return submitImport(event);
   return saveEditor(event);
 });
@@ -840,6 +926,12 @@ async function actions(event) {
   if (!control || !state?.trip || control.disabled) return;
   const { action, type, id, date, mode, food } = control.dataset;
   try {
+    if (action === 'assistant') openAssistant(type);
+    if (action === 'add-menu') openAddMenu(type);
+    if (action === 'assistant-review' && edit.draft) {
+      const { type: draftType, data } = edit.draft;
+      openEditor(draftType, undefined, data);
+    }
     if (action === 'map-clear') {
       edit.point = null;
       edit.pointCleared = true;
@@ -852,8 +944,9 @@ async function actions(event) {
     if (action === 'map-show') {
       mapFilter = 'all';
       activePin = type + ':' + id;
-      if (page() === 'map') selectMapMarker(mapMarkers().find(marker => marker.key === activePin), true);
-      else location.hash = 'map';
+      const marker = mapMarkers().find(marker => marker.key === activePin);
+      if (page() === 'map') selectMapMarker(marker, true);
+      else if (marker) { mapCamera = { center: marker.point, zoom: 15 }; location.hash = 'map'; }
     }
     if (action === 'map-filter') { mapFilter = mode; activePin = ''; render(); }
     if (action === 'map-pin') selectMapMarker(mapMarkers().find(marker => marker.key === id), true);

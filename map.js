@@ -60,7 +60,7 @@ function viewFor(markers, width, height) {
   return { center: unproject((minX + maxX) / 2, (minY + maxY) / 2, 0), zoom: clamp(Math.floor(Math.log2(Math.max(1, scale))), minZoom, 15) };
 }
 
-export function mountMap(root, { markers = [], selection, pick, onMarker, onView } = {}) {
+export function mountMap(root, { markers = [], selection, view, pick, onMarker, onView } = {}) {
   const viewport = element('div', 'map-viewport');
   viewport.tabIndex = 0;
   viewport.setAttribute('role', 'group');
@@ -89,13 +89,14 @@ export function mountMap(root, { markers = [], selection, pick, onMarker, onView
   let pending = selection;
   let width = 0;
   let height = 0;
-  let zoom = 12;
-  let center = selection || dubai;
-  let drag;
-  let anchored = false;
+  let zoom = view?.zoom || 12;
+  let center = view?.center || selection || dubai;
+  let gesture;
+  let anchored = Boolean(view);
   let zoomEvents = 0;
   const visible = new Map();
   const previous = new Map();
+  const pointers = new Map();
   const viewMarkers = () => pick && pending ? [{ key: 'selected', point: pending, type: 'selected', title: 'Выбранная точка' }] : markers;
 
   function draw() {
@@ -126,7 +127,8 @@ export function mountMap(root, { markers = [], selection, pick, onMarker, onView
     const currentPins = new Set();
     for (const marker of viewMarkers()) {
       const point = project(marker.point, zoom);
-      const x = point.x - left;
+      const world = tileSize * n;
+      const x = width / 2 + ((point.x - centerAt.x + world * 1.5) % world - world / 2);
       const y = point.y - top;
       if (x < -25 || y < -25 || x > width + 25 || y > height + 25) continue;
       currentPins.add(marker.key);
@@ -173,31 +175,70 @@ export function mountMap(root, { markers = [], selection, pick, onMarker, onView
   if (pick) control('Выбрать центр карты', '✓', () => { pending = center; pick(center); draw(); });
   root.append(viewport, controls, attribution);
 
+  function pointerPoint(event) {
+    const rect = viewport.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+  function midpoint() {
+    const [a, b] = pointers.values();
+    return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, span: Math.max(12, Math.hypot(a.x - b.x, a.y - b.y)) }
+      : { ...a, span: 0 };
+  }
+  function beginGesture(canPick) {
+    const start = midpoint();
+    gesture = { start, current: start, center: project(center, zoom), zoom, factor: 1, canPick };
+    layer.style.transformOrigin = `${start.x}px ${start.y}px`;
+  }
+  function updateGesture() {
+    const now = midpoint();
+    const { start } = gesture;
+    gesture.current = now;
+    gesture.factor = start.span && now.span ? clamp(now.span / start.span, 2 ** (minZoom - zoom), 2 ** (maxZoom - zoom)) : 1;
+    const dx = now.x - start.x;
+    const dy = now.y - start.y;
+    if (Math.hypot(dx, dy) > 6 || start.span) gesture.canPick = false;
+    if (!gesture.canPick) layer.style.transform = `translate(${dx}px, ${dy}px) scale(${gesture.factor})`;
+  }
+  function finishGesture(allowPick) {
+    const { start, current, factor, center: saved, zoom: from, canPick } = gesture;
+    gesture = undefined;
+    layer.style.transform = '';
+    if (!canPick) {
+      zoom = clamp(from + Math.round(Math.log2(factor)), minZoom, maxZoom);
+      const step = 2 ** (zoom - from);
+      center = unproject((saved.x + start.x - width / 2) * step - current.x + width / 2,
+        (saved.y + start.y - height / 2) * step - current.y + height / 2, zoom);
+    } else if (allowPick && pick) {
+      pending = unproject(saved.x + current.x - width / 2, saved.y + current.y - height / 2, zoom);
+      pick(pending);
+    }
+    draw();
+  }
   viewport.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0 || event.target.closest('button')) return;
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 };
+    if (event.button !== 0 || pointers.size >= 2 || event.target.closest('button')) return;
+    if (gesture) finishGesture(false);
+    pointers.set(event.pointerId, pointerPoint(event));
     viewport.setPointerCapture(event.pointerId);
+    beginGesture(pointers.size === 1);
   });
   viewport.addEventListener('pointermove', event => {
-    if (drag?.id !== event.pointerId) return;
-    drag.dx = event.clientX - drag.x;
-    drag.dy = event.clientY - drag.y;
-    layer.style.transform = `translate(${drag.dx}px, ${drag.dy}px)`;
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, pointerPoint(event));
+    updateGesture();
   });
-  viewport.addEventListener('pointerup', event => {
-    if (drag?.id !== event.pointerId) return;
-    const { dx, dy } = drag;
-    drag = undefined;
-    layer.style.transform = '';
-    if (Math.hypot(dx, dy) > 5) { pan(dx, dy); return; }
-    if (!pick) return;
-    const rect = viewport.getBoundingClientRect();
-    const at = project(center, zoom);
-    pending = unproject(at.x + event.clientX - rect.left - width / 2, at.y + event.clientY - rect.top - height / 2, zoom);
-    pick(pending);
-    draw();
-  });
-  viewport.addEventListener('pointercancel', () => { drag = undefined; layer.style.transform = ''; });
+  function release(event, allowPick) {
+    if (!pointers.has(event.pointerId)) return;
+    if (allowPick) {
+      pointers.set(event.pointerId, pointerPoint(event));
+      updateGesture();
+    }
+    finishGesture(allowPick);
+    pointers.delete(event.pointerId);
+    if (pointers.size) beginGesture(false);
+  }
+  viewport.addEventListener('pointerup', event => release(event, true));
+  viewport.addEventListener('pointercancel', event => release(event, false));
+  viewport.addEventListener('lostpointercapture', event => release(event, false));
   viewport.addEventListener('wheel', event => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();

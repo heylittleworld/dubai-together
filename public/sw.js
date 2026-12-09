@@ -1,7 +1,7 @@
 const scope = self.registration.scope;
 const prefix = 'dubai-together-shell-' + new URL(scope).pathname + '-';
-const CACHE = prefix + 'v4';
-const SHELL = ['./', './styles.css', './app.mjs', './model.mjs', './import.mjs', './config.mjs', './map.mjs',
+const CACHE = prefix + 'v5';
+const SHELL = ['./', './styles.css', './app.mjs', './model.mjs', './import.mjs', './config.mjs', './map.mjs', './assistant-input.mjs',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png']
   .map(path => new URL(path, scope).href);
 

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { initialTrip, validTrip, fileIds, foreignReviewChanged } from '../public/model.mjs';
 import { recognizeImage } from '../vision.mjs';
+import { assistantConfigured, makeDraft } from '../assistant-ai.mjs';
 import { filesExist, pruneLimits, readFile, readState, saveFile, takeLimit, writeState } from './supabase.mjs';
 
 const newState = () => ({ trip: structuredClone(initialTrip), rev: 0, accounts: [], sessions: [], invitation: null });
@@ -106,6 +107,15 @@ async function routeRequest(event, headers, method) {
     ? expose(state, active.slot) : { setup: state.accounts.length === 0, setupCodeRequired: true });
   if (!active) throw failure(401, 'Войдите в поездку.');
   if (method === 'GET' && route === 'trip') return json(expose(state, active.slot));
+  if (method === 'POST' && route === 'assistant') {
+    const { prompt } = requestJson(event, headers);
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw failure(400, 'Опиши задачу в 1000 символах или короче.');
+    if (assistantConfigured() && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
+      throw failure(429, 'Лимит помощника исчерпан. Попробуй позже или открой форму добавления.');
+    }
+    const date = state.trip.settings.start || new Date().toISOString().slice(0, 10);
+    return json(await makeDraft(prompt.trim(), date));
+  }
 
   if (method === 'POST' && route === 'logout') {
     return update(next => {

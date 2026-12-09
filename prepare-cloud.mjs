@@ -15,9 +15,9 @@ await mkdir(pages, { recursive: true });
 const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 await Promise.all(assets.map(asset => copyFile(join(root, 'public', asset), join(pages, asset))));
-for (const file of ['index.html', 'sw.js', 'app.mjs', 'model.mjs', 'import.mjs', 'map.mjs']) {
+for (const file of ['index.html', 'sw.js', 'app.mjs', 'model.mjs', 'import.mjs', 'map.mjs', 'assistant-input.mjs']) {
   const content = await readFile(join(root, 'public', file), 'utf8');
-  await writeFile(join(pages, file.replace(/\.mjs$/, '.js')), content.replace(/\b(app|model|import|config|map)\.mjs\b/g, '$1.js'));
+  await writeFile(join(pages, file.replace(/\.mjs$/, '.js')), content.replace(/\b(app|model|import|config|map|assistant-input)\.mjs\b/g, '$1.js'));
 }
 await writeFile(join(pages, '.nojekyll'), '');
 await writeFile(join(pages, 'config.js'), `export const cloudFunctionUrl = ${JSON.stringify(endpoint?.href || '')};\n`);
@@ -25,7 +25,8 @@ await writeFile(join(pages, 'config.js'), `export const cloudFunctionUrl = ${JSO
 const archive = join(output, 'yandex-function.zip');
 const staging = join(output, 'function-source');
 await Promise.all(['yandex-function', 'public'].map(path => mkdir(join(staging, path), { recursive: true })));
-const files = ['yandex-function/index.js', 'yandex-function/handler.mjs', 'yandex-function/supabase.mjs', 'public/model.mjs', 'vision.mjs'];
+const files = ['yandex-function/index.js', 'yandex-function/handler.mjs', 'yandex-function/supabase.mjs',
+  'public/model.mjs', 'public/import.mjs', 'public/assistant-input.mjs', 'vision.mjs', 'assistant-ai.mjs'];
 await Promise.all(files.map(file => copyFile(join(root, file), join(staging, file))));
 await writeFile(join(staging, 'index.js'), "module.exports = require('./yandex-function/index.js');\n");
 const entries = ['index.js', ...files];
