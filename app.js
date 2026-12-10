@@ -20,8 +20,7 @@ const form = document.querySelector('#edit-form');
 const toast = document.querySelector('#toast');
 const viewport = window.visualViewport;
 const tabs = [
-  ['home', '⌂', 'Главная'], ['expenses', '≋', 'Расходы'], ['route', '◷', 'Маршрут'],
-  ['map', '◇', 'Карта'], ['bookings', '□', 'Брони'], ['profile', '○', 'Профиль'],
+  ['home', '⌂', 'Поездка'], ['route', '◷', 'Планы'], ['bookings', '□', 'Брони'], ['expenses', '≋', 'Расходы'],
 ];
 const labels = { expenses: 'Расход', transfers: 'Перевод', route: 'Событие', bookings: 'Бронирование', wish: 'Место' };
 const kinds = ['Отель', 'Авиабилет', 'Трансфер', 'Экскурсия', 'Другое'];
@@ -31,6 +30,8 @@ const displayDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'l
 let state;
 let edit;
 let section = 'days';
+let selectedDay = '';
+let foodOnly = false;
 let expenseMode = 'all';
 let toastTimer;
 let writes = 0;
@@ -46,7 +47,8 @@ const fils = value => money(value / 100);
 const day = value => value ? displayDate.format(new Date(value + 'T00:00:00Z')) : '';
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dubai' }).format(new Date());
 const trip = () => state.trip;
-const page = () => tabs.some(([id]) => '#' + id === location.hash) ? location.hash.slice(1) : 'home';
+const pages = new Set([...tabs.map(([id]) => id), 'profile', 'map']);
+const page = () => pages.has(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 const button = (label, action, style = '', data = '') => `<button type="button" class="btn ${style}" data-action="${action}" ${data}>${escape(label)}</button>`;
 const actionData = (type, id = '') => `data-type="${type}" data-id="${id}"`;
 const external = (url, label) => url ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
@@ -62,6 +64,8 @@ const locationOf = item => validLocation(item.location) ? item.location : locati
 const mapLink = (type, item) => locationOf(item)
   ? button('На карте', 'map-show', 'subtle', actionData(type, item.id))
   : button('Отметить на карте', 'map-edit', 'subtle', actionData(type, item.id));
+const recordMenu = content => content ? `<details class="record-menu"><summary>Ещё</summary><div class="record-menu-content">${content}</div></details>` : '';
+const recordActions = (main, other) => `<div class="record-actions">${main}${recordMenu(other)}</div>`;
 
 async function apiFetch(path, method = 'GET', value) {
   const headers = method === 'GET' ? {} : { 'X-Dubai-Request': '1' };
@@ -113,13 +117,6 @@ function debtText(debt) {
   return `${names[debt > 0 ? 1 : 0]} → ${names[debt > 0 ? 0 : 1]}`;
 }
 
-function summary(finance) {
-  return `<div class="summary" aria-label="Баланс поездки">
-    ${trip().settings.names.map((name, i) => `<div><span class="label">${escape(name)} · оплатила</span><strong>${fils(finance.paid[i])}</strong></div>`).join('')}
-    <div><span class="label">${escape(debtText(finance.debt))}</span><strong class="balance-text">${fils(Math.abs(finance.debt))}</strong></div>
-  </div>`;
-}
-
 function header(title, actions = '') {
   return `<div class="section-head"><h1>${title}</h1><div class="actions">${actions}</div></div>`;
 }
@@ -145,7 +142,7 @@ function budget(finance) {
     ${progress}
     <p class="budget">${limit ? (rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)) : 'Общий лимит можно задать в профиле.'}</p>
     ${planned.unknown ? `<p class="meta">Пока без цены · ${planned.unknown}. Эти записи ещё не учтены в прогнозе.</p>` : ''}
-    <div class="grid personal-cards">
+    <details class="budget-details"><summary>Личные лимиты и доли</summary><div class="grid personal-cards">
       ${settings.names.map((name, i) => {
         const cap = toFils(settings.personal?.[i] || 0, 1);
         const remaining = cap - finance.shares[i] - planned.pending[i];
@@ -155,7 +152,7 @@ function budget(finance) {
           ${cap ? `<p>${remaining < 0 ? 'Выше личного лимита' : 'Свободно по прогнозу'} · <strong>${fils(Math.abs(remaining))}</strong></p>` : ''}
         </div>`;
       }).join('')}
-    </div>`, button('Лимиты', 'settings', 'subtle'));
+    </div></details>`, '<a href="#profile">Лимиты</a>');
 }
 
 function home(finance) {
@@ -164,12 +161,11 @@ function home(finance) {
   return `<div class="hero"><div class="hero-content">
     <h1>${settings.name === 'Dubai Together' ? 'Dubai, together.' : escape(settings.name)}</h1>
     <p>${settings.start ? day(settings.start) + (settings.end ? ' — ' + day(settings.end) : '') : 'Сроки поездки можно задать в профиле.'}</p>
+    ${button('+ Добавить', 'add-menu', 'primary')}
   </div></div>
-  ${summary(finance)}
   <div class="sections">
+    ${panel('Ближайшие планы', timeline.length ? timeline.map(item => `<article class="entry"><div><h3>${escape(item.title)}</h3><p class="meta">${day(item.date)} ${escape(item.time)} · ${totalPrice(item)}</p></div></article>`).join('') : '<p class="empty">Пока ничего не запланировано.</p>', '<a href="#route">Открыть</a>')}
     ${budget(finance)}
-    ${panel('В маршруте', timeline.length ? timeline.map(item => `<article class="entry"><div><h3>${escape(item.title)}</h3><p class="meta">${day(item.date)} ${escape(item.time)} · ${totalPrice(item)}</p></div></article>`).join('') : '<p class="empty">Добавьте первые планы по дням.</p>', '<a href="#route">Открыть маршрут</a>')}
-    <div class="actions">${button('Добавить расход', 'edit', 'primary', actionData('expenses'))}${button('Добавить место', 'edit', 'subtle', actionData('wish'))}</div>
   </div>`;
 }
 
@@ -197,12 +193,12 @@ function expenses(finance) {
     ...trip().bookings.filter(item => item.paid && item.amount > 0).map(item => ({ ...item, date: item.paidDate || item.date, type: 'bookings' })),
   ].filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
-  return header('Расходы', button('Добавить расход', 'edit', 'primary', actionData('expenses'))) + summary(finance) + `
+  return header('Расходы', button('+ Расход', 'edit', 'primary', actionData('expenses'))) + `
     <div class="sections">
-      ${panel('Покупки и оплаты', `<div class="chips">${filters}</div>` + (entries.length ? sorted(entries).reverse().map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этом списке пока нет расходов.</p>'))}
       ${panel('Взаиморасчёты', `<p>${escape(debtText(finance.debt))} · <strong>${fils(Math.abs(finance.debt))}</strong></p>` +
         sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers')).join(''), button('Записать перевод', 'edit', 'subtle', actionData('transfers')))}
-      ${Object.keys(finance.byCategory).length ? panel('По категориям', Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="entry"><span>${escape(category)}</span><strong>${fils(amount)}</strong></div>`).join('')) : ''}
+      ${panel('Покупки и оплаты', (trip().expenses.length || trip().bookings.some(item => item.paid && item.amount > 0) ? `<details class="budget-details" ${expenseMode !== 'all' ? 'open' : ''}><summary>Фильтр расходов</summary><div class="chips">${filters}</div></details>` : '') + (entries.length ? sorted(entries).reverse().map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">Пока нет расходов.</p>'))}
+      ${Object.keys(finance.byCategory).length ? `<details class="panel budget-details"><summary>Расходы по категориям</summary>${Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="entry"><span>${escape(category)}</span><strong>${fils(amount)}</strong></div>`).join('')}</details>` : ''}
     </div>`;
 }
 
@@ -228,12 +224,13 @@ function itineraryEntry(item) {
     <h3>${escape(item.title)}${foodItem(item) ? ' <span class="tag food-tag">Еда</span>' : ''}</h3>
     <p class="meta">${cost}${item.travel ? ' · В дороге ' + escape(item.travel) : ''}</p>
     ${item.address ? `<p>${escape(item.address)}</p>` : ''}
-    <div class="files">${mapLink('route', item)}${external(item.link || maps(address), 'Открыть в Google Maps')}${external(item.source, 'Источник цены')}${item.checked ? `<span class="meta">Проверено ${day(item.checked)}</span>` : ''}</div>
     ${note(item)}${fileLinks(item.files)}
-    </div><div class="actions">
-    ${button(item.done ? 'Вернуть в планы' : 'Посетили', 'done', '', actionData('route', item.id))}
-    ${button('Изменить', 'edit', 'subtle', actionData('route', item.id))}
-    ${!expenses.length && item.price !== 0 ? button('Записать оплату', 'route-spend', 'subtle', actionData('route', item.id)) : ''}
+    ${recordActions(button(item.done ? 'Вернуть' : 'Посетили', 'done', 'subtle', actionData('route', item.id)) +
+      (locationOf(item) ? mapLink('route', item) : ''),
+      button('Изменить', 'edit', 'subtle', actionData('route', item.id)) +
+      (locationOf(item) ? '' : mapLink('route', item)) + external(item.link || maps(address), 'Google Maps') +
+      external(item.source, 'Источник цены') +
+      (!expenses.length && item.price !== 0 ? button('Записать оплату', 'route-spend', 'subtle', actionData('route', item.id)) : ''))}
     </div></article>`;
 }
 
@@ -255,42 +252,44 @@ function placeEntry(item) {
     <h3>${escape(item.title)}${foodItem(item) ? ' <span class="tag food-tag">Еда</span>' : ''}</h3>
     <p class="meta">${item.area ? escape(item.area) + ' · ' : ''}${totalPrice(item)}${placed ? ' · В маршруте ' + day(placed.date) : ''}</p>
     ${item.address ? `<p>${escape(item.address)}</p>` : ''}
-    <div class="files">${mapLink('wish', item)}${external(item.link || maps(subject), 'Открыть в Google Maps')}${external(research(subject + ' official ticket price'), 'Найти цены')}${external(item.source, 'Источник цены')}${item.checked ? `<span class="meta">Проверено ${day(item.checked)}</span>` : ''}</div>
     ${note(item)}${fileLinks(item.files)}
     <div class="reviews">${reviews.map((review, i) => review ? `<div><strong>${escape(names[i])}</strong>
       <span class="meta">${review.verdict ? ' · ' + escape(review.verdict) : ''}${review.rating ? ' · ' + review.rating + '/5' : ''}</span>
       ${review.comment ? `<p class="detail">${escape(review.comment)}</p>` : ''}</div>` : '').join('')}</div>
-    </div><div class="actions">
-    ${button(reviews[state.slot] ? 'Моё мнение' : 'Оценить', 'review', '', actionData('wish', item.id))}
-    ${button('Изменить', 'edit', 'subtle', actionData('wish', item.id))}
-    ${!placed ? button('В маршрут', 'plan-place', 'subtle', actionData('wish', item.id)) : ''}
+    ${recordActions((!placed ? button('В маршрут', 'plan-place', 'subtle', actionData('wish', item.id)) : '') +
+      (locationOf(item) ? mapLink('wish', item) : ''),
+      button(reviews[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData('wish', item.id)) +
+      button('Изменить', 'edit', 'subtle', actionData('wish', item.id)) + (locationOf(item) ? '' : mapLink('wish', item)) +
+      external(item.link || maps(subject), 'Google Maps') +
+      external(item.source || research(subject + ' official ticket price'), 'Цена и источник'))}
     </div></article>`;
 }
 
-function itinerary(finance) {
+function planNavigation(current) {
+  return `<div class="plan-tabs" aria-label="Виды планов">
+    <button class="chip" data-action="route-section" data-mode="days" aria-pressed="${current === 'days'}">По дням</button>
+    <button class="chip" data-action="route-section" data-mode="wish" aria-pressed="${current === 'wish'}">Места</button>
+    <a class="chip" href="#map" ${current === 'map' ? 'aria-current="page"' : ''}>Карта</a>
+  </div>`;
+}
+
+function itinerary() {
   const dates = [...new Set([...dateList(), ...trip().route.map(item => item.date)])].sort();
-  const foodOnly = section === 'food';
+  if (!dates.includes(selectedDay)) selectedDay = dates.includes(today()) ? today() : dates[0] || '';
   const shownPlaces = foodOnly ? trip().wish.filter(foodItem) : trip().wish;
-  const shownDates = foodOnly ? dates.filter(date => trip().route.some(item => item.date === date && foodItem(item))) : dates;
-  const controls = `<div class="chips"><button class="chip" data-action="route-section" data-mode="days" aria-pressed="${section === 'days'}">По дням</button>
-    <button class="chip" data-action="route-section" data-mode="wish" aria-pressed="${section === 'wish'}">Вишлист</button>
-    <button class="chip" data-action="route-section" data-mode="food" aria-pressed="${foodOnly}">Еда</button></div>`;
-  const places = `<section class="panel"><div class="section-head"><h2>${foodOnly ? 'Где поесть' : 'Вишлист'}</h2>${button('Добавить место', 'edit', 'primary', actionData('wish') + (foodOnly ? ' data-food="true"' : ''))}</div>
+  const places = `<section class="panel"><div class="section-head"><h2>${foodOnly ? 'Где поесть' : 'Список мест'}</h2>
+    <button class="chip" data-action="food-filter" aria-pressed="${foodOnly}">Только еда</button></div>
     <form id="place-search" class="find-place">
-      <label class="field">Поиск идей<input type="search" name="query" placeholder="${foodOnly ? 'Например, недорогие кафе в Deira' : 'Например, бесплатные места в Dubai Marina'}" required maxlength="200"></label>
-      <div class="actions"><button class="btn subtle" name="target" value="web">Искать в интернете</button><button class="btn subtle" name="target" value="maps">Искать на карте</button><button class="btn subtle" name="target" value="ai">Запрос для ИИ</button></div>
-      <label id="ai-prompt" class="field" hidden>Запрос для копирования<textarea readonly rows="5"></textarea></label>
+      <label class="field">Поиск мест<input type="search" name="query" placeholder="${foodOnly ? 'Недорогие кафе в Deira' : 'Например, Dubai Marina'}" required maxlength="200"></label>
+      <button class="btn subtle" type="submit">Найти на Google Maps</button>
     </form>
     ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : '<p class="empty">Сохраняйте сюда места, которые хотите обсудить.</p>'}
   </section>`;
-  const dayIndex = shownDates.length ? `<div class="day-index" aria-label="Дни маршрута">${shownDates.map(date => {
-    const events = trip().route.filter(item => item.date === date && (!foodOnly || foodItem(item)));
-    const withTime = sorted(events.filter(item => item.time));
-    const range = withTime.length ? withTime[0].time + (withTime.length > 1 || withTime[0].endTime ? '–' + (withTime.at(-1).endTime || withTime.at(-1).time) : '') : '';
-    return `<button type="button" class="day-index-item" data-action="jump-day" data-date="${date}"><strong>${day(date)}</strong><span>${range || (events.length ? 'Без времени' : 'Свободно')}${events.length ? ' · ' + events.length : ''}</span></button>`;
-  }).join('')}</div>` : '';
-  const timeline = shownDates.length ? shownDates.map(date => {
-    const events = sorted(trip().route.filter(item => item.date === date && (!foodOnly || foodItem(item))));
+  const dayIndex = dates.length ? `<label class="field day-select">День поездки
+    <select id="plan-day">${dates.map(date => `<option value="${date}" ${date === selectedDay ? 'selected' : ''}>${day(date)}</option>`).join('')}</select></label>` : '';
+  const timeline = selectedDay ? (() => {
+    const date = selectedDay;
+    const events = sorted(trip().route.filter(item => item.date === date));
     const records = trip().expenses;
     const known = events.filter(item => item.price != null && !records.some(expense => expense.routeId === item.id));
     const paidToday = [...records.filter(expense => expense.date === date),
@@ -302,24 +301,27 @@ function itinerary(finance) {
     return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel">
       <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div></div>
       ${events.length ? `<ol class="timeline">${events.map(timelineItem).join('')}</ol>` : '<p class="empty">День пока свободен.</p>'}
-      <div class="actions">${button('Добавить в этот день', 'edit', 'subtle', `${actionData('route')} data-date="${date}"${foodOnly ? ' data-food="true"' : ''}`)}</div>
     </div></section>`;
-  }).join('') : `<p class="panel">${foodOnly ? 'Запланированные завтраки, обеды и ужины появятся здесь.' : 'Укажите начало поездки в профиле или добавьте событие с датой.'}</p>`;
-  const addEvent = button(foodOnly ? 'Запланировать еду' : 'Добавить', foodOnly ? 'edit' : 'add-menu', 'primary', actionData('route') + (foodOnly ? ' data-food="true"' : ''));
-  return header('Маршрут', section === 'days' || foodOnly ? addEvent : '') +
-    summary(finance) + `<div class="sections">${controls}${section === 'days' ? dayIndex + timeline : foodOnly ? dayIndex + timeline + places : places}</div>`;
+  })() : '<p class="panel">Добавь событие с датой или укажи даты поездки в профиле.</p>';
+  const add = section === 'wish'
+    ? button('+ Место', 'edit', 'primary', actionData('wish') + (foodOnly ? ' data-food="true"' : ''))
+    : button('+ План', 'add-menu', 'primary', actionData('route') + ` data-date="${selectedDay}"`);
+  return header('Планы', add) + `<div class="sections">${planNavigation(section)}${section === 'days' ? dayIndex + timeline : places}</div>`;
 }
 
-function bookings(finance) {
-  return header('Бронирования', button('Добавить', 'add-menu', 'primary', actionData('bookings'))) + summary(finance) +
-    panel('Отель, рейсы и другие брони', trip().bookings.length ? sorted(trip().bookings).map(item =>
+function bookings() {
+  return header('Брони', button('+ Бронь', 'add-menu', 'primary', actionData('bookings'))) +
+    `<section class="panel">${trip().bookings.length ? sorted(trip().bookings).map(item =>
       `<article class="entry"><div>
       <h3>${escape(item.title)}</h3><p class="meta">${escape(item.kind)}${item.date ? ' · ' + day(item.date) : ''} ${escape(item.time)}${item.end ? ' — ' + day(item.end) : ''} ${escape(item.endTime || '')}</p>
       <p>${item.amount ? money(item.amount, item.currency) : item.free ? 'Бесплатно' : 'Цена уточняется'} · ${item.paid ? 'Оплачено' : 'К оплате'}</p>
       ${[item.address, item.reference && 'Бронь ' + item.reference, item.luggage && 'Багаж ' + item.luggage].filter(Boolean).map(value => `<p class="meta">${escape(value)}</p>`).join('')}
-      <div class="files">${mapLink('bookings', item)}${external(item.link, 'Открыть бронирование')}${item.address ? external(maps(item.address), 'Открыть в Google Maps') : ''}</div>${note(item)}${fileLinks(item.files)}
-      </div><div class="actions">${button('Изменить', 'edit', 'subtle', actionData('bookings', item.id))}</div></article>`).join('')
-      : '<p class="empty">Добавьте отель, авиабилеты, трансфер или экскурсию.</p>');
+      ${note(item)}${fileLinks(item.files)}
+      ${recordActions(button('Детали', 'edit', 'subtle', actionData('bookings', item.id)) + (locationOf(item) ? mapLink('bookings', item) : ''),
+        (locationOf(item) ? '' : mapLink('bookings', item)) + external(item.link, 'Открыть бронирование') +
+        (item.address ? external(maps(item.address), 'Google Maps') : ''))}
+      </div></article>`).join('')
+      : '<p class="empty">Здесь будут отель, рейсы и другие брони.</p>'}</section>`;
 }
 
 function mapMarkers() {
@@ -336,13 +338,13 @@ function mapMarkers() {
   return entries.filter(marker => mapFilter === 'all' || marker.section === mapFilter || marker.type === mapFilter);
 }
 
-function mapPage(finance) {
+function mapPage() {
   const filters = [['all', 'Все'], ['bookings', 'Брони'], ['route', 'Маршрут'], ['wish', 'Вишлист'], ['food', 'Еда']];
   const markers = mapMarkers();
-  return header('Карта поездки') + summary(finance) + `<div class="sections">
-    <div class="chips map-filters">${filters.map(([id, name]) =>
-      `<button class="chip" data-action="map-filter" data-mode="${id}" aria-pressed="${mapFilter === id}">${name}</button>`).join('')}</div>
+  return header('Планы') + `<div class="sections">${planNavigation('map')}
     <section class="panel map-panel"><div id="trip-map" class="interactive-map"></div><div id="map-marker" class="map-marker-details" hidden></div></section>
+    ${(markers.length || mapFilter !== 'all') ? `<label class="field day-select">Точки на карте<select id="map-filter">${filters.map(([id, name]) =>
+      `<option value="${id}" ${mapFilter === id ? 'selected' : ''}>${name}</option>`).join('')}</select></label>` : ''}
     ${markers.length ? panel('Точки поездки', `<div class="map-place-list">${markers.map(marker =>
       `<button type="button" class="map-place" data-action="map-pin" data-id="${escape(marker.key)}"><strong>${escape(marker.title)}</strong><span>${escape(marker.address || labels[marker.section])}</span></button>`).join('')}</div>`)
       : '<p class="panel">Выбери «Отметить на карте» в брони, событии или месте из вишлиста. Точка появится здесь.</p>'}
@@ -360,7 +362,7 @@ function selectMapMarker(marker, move) {
     ${external(maps(marker.point.lat + ',' + marker.point.lng), 'Маршрут в Google Maps')}</div>`;
 }
 
-function settingsPage(finance) {
+function settingsPage() {
   const settings = trip().settings;
   const rates = currencies.slice(1).map(currency => settings.rates[currency] ? `1 ${currency} = ${formatRate(settings.rates[currency])} AED` : `${currency} · курс не задан`);
   const share = state.joined ? '<p>Оба аккаунта подключены. Изменения синхронизируются при подключении к серверу.</p>' :
@@ -369,11 +371,10 @@ function settingsPage(finance) {
       ${button('Скопировать', 'copy-invite', 'subtle')}
       ${local && !cloud ? '<p class="meta">Этот адрес доступен только на текущем компьютере. Для другого телефона используйте опубликованное приложение.</p>' : ''}
     ` : ''}`;
-  return header('Профиль', button('Выйти', 'logout', 'subtle')) + summary(finance) + `<div class="sections">
-    ${panel('Поездка и валюты', `<p>${escape(settings.names.join(' и '))}</p><p>${escape(rates.join(' · '))}</p><p class="meta">Курс фиксируется в записи при сохранении. Бюджет и взаиморасчёты ведутся в AED.</p>`, button('Настроить', 'settings', 'subtle'))}
-    ${budget(finance)}
+  return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
+    ${panel('Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel('Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
-    ${panel('На главный экран', '<p>На iPhone откройте приложение в Safari и выберите «Поделиться» → «На экран Домой». В Chrome на Android откройте меню браузера и выберите установку приложения. Для телефона нужен адрес HTTPS.</p>')}
+    <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
 }
 
@@ -381,13 +382,18 @@ function render() {
   mapView?.destroy();
   mapView = undefined;
   nav.hidden = !state?.trip;
-  profile.textContent = state?.trip?.settings.names[state.slot] || '';
+  const name = state?.trip?.settings.names[state.slot] || '';
+  profile.textContent = name.trim().charAt(0).toUpperCase();
+  profile.setAttribute('aria-label', 'Профиль');
   assistantButton.hidden = !state?.trip;
   if (!state?.trip) return renderAuth();
   const currentPage = page();
   app.dataset.section = currentPage;
-  nav.innerHTML = tabs.map(([id, icon, name]) => `<a href="#${id}" ${id === currentPage ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span>${name}</a>`).join('');
   const finance = finances(trip());
+  const activeTab = currentPage === 'map' ? 'route' : currentPage;
+  const paidLine = trip().settings.names.map((user, i) => `<span><b>${escape(user)}</b> ${fils(finance.paid[i])}</span>`).join('');
+  nav.innerHTML = `<a class="nav-balance" href="#expenses" aria-label="Кто сколько оплатил">${paidLine}</a>
+    <div class="nav-tabs">${tabs.map(([id, icon, label]) => `<a href="#${id}" ${id === activeTab ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span>${label}</a>`).join('')}</div>`;
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
   if (currentPage === 'map') {
     const markers = mapMarkers();
@@ -586,14 +592,15 @@ viewport?.addEventListener('scroll', adjustSheetForKeyboard);
 dialog.addEventListener('focusin', adjustSheetForKeyboard);
 dialog.addEventListener('focusout', () => requestAnimationFrame(adjustSheetForKeyboard));
 
-function openAddMenu(type) {
+function openAddMenu(type, date = '') {
   edit = { type: 'add-menu' };
-  document.querySelector('#editor-title').textContent = type === 'bookings' ? 'Добавить бронь' : 'Добавить в маршрут';
-  form.innerHTML = `<div class="add-options">
-    ${button('Заполнить вручную', 'edit', 'subtle', actionData(type))}
-    ${button('Из скриншота или PDF', 'import', 'subtle', actionData(type))}
-    ${button('Описать помощнику', 'assistant', 'assistant-button', actionData(type))}
-  </div>`;
+  document.querySelector('#editor-title').textContent = type === 'bookings' ? 'Добавить бронь' : type === 'route' ? 'Добавить план' : 'Что добавить?';
+  const data = actionData(type) + ` data-date="${date}"`;
+  const items = type
+    ? button('Вручную', 'edit', 'primary', data) + button('Из скриншота или PDF', 'import', 'subtle', data)
+    : button('Расход', 'edit', 'subtle', actionData('expenses')) + button('План', 'add-menu', 'subtle', actionData('route') + ` data-date="${selectedDay}"`)
+      + button('Бронь', 'add-menu', 'subtle', actionData('bookings')) + button('Место', 'edit', 'subtle', actionData('wish'));
+  form.innerHTML = `<div class="add-options">${items}</div>`;
   showEditor();
 }
 
@@ -641,12 +648,12 @@ async function submitAssistant(event) {
   finally { submit.disabled = false; submit.textContent = 'Подготовить'; }
 }
 
-function openImport(target, original = '') {
+function openImport(target, original = '', date = '') {
   edit = { type: 'import', target };
   document.querySelector('#editor-title').textContent = target === 'route' ? 'Импорт плана' : 'Импорт бронирования';
   form.innerHTML = `<label class="field">Скриншот или одностраничный PDF до ${maxImportMb} МБ<input name="image" type="file" accept="image/png,image/jpeg,application/pdf"></label>
     <p class="meta">Файл обрабатывает Yandex Vision OCR.</p>
-    ${target === 'route' ? field('Дата по умолчанию', 'date', trip().settings.start || today(), 'date', 'required') : ''}
+    ${target === 'route' ? field('Дата по умолчанию', 'date', date || selectedDay || trip().settings.start || today(), 'date', 'required') : ''}
     ${editorGroup('Вставить текст', textarea('Текст из документа или переписки', 'raw', original, 12000))}
     <p class="form-error" role="alert" hidden></p>`
     + editActions('<button class="btn primary" type="submit">Подготовить черновик</button>');
@@ -654,8 +661,8 @@ function openImport(target, original = '') {
   showEditor();
 }
 
-function routeReview(rows, original) {
-  edit = { type: 'import-review', rows, original };
+function routeReview(rows, original, date) {
+  edit = { type: 'import-review', rows, original, date };
   const rowFields = rows.map((row, i) => `<fieldset class="import-row">
     <legend>${i + 1}. ${escape(row.title)}</legend>
     ${checkbox('Включить в маршрут', 'include' + i, true)}
@@ -690,7 +697,7 @@ async function submitImport(event) {
       if (active.target === 'route') {
         const rows = planDraft(raw, values.get('date'), trip().settings.start);
         if (!rows.length) throw new Error('Событий не найдено. Проверьте текст.');
-        routeReview(rows, raw);
+        routeReview(rows, raw, values.get('date'));
       } else {
         dialog.close();
         openEditor('bookings', undefined, { ...bookingDraft(raw, trip().settings.start || today()), importText: raw });
@@ -896,17 +903,7 @@ app.addEventListener('submit', async event => {
   event.preventDefault();
   if (target.id === 'place-search') {
     const query = new FormData(target).get('query').trim();
-    if (!query) return;
-    if (event.submitter?.value === 'ai') {
-      const field = document.querySelector('#ai-prompt');
-      const textarea = field.querySelector('textarea');
-      textarea.value = `Найди бюджетные варианты в Дубае для двух взрослых по запросу «${query}». Начни с бесплатных мест. Для каждого укажи район, ближайшее метро или автобус, часы, цену входа и транспорта на двоих в AED, ссылку на официальный источник и дату проверки. Отметь, где стоимость зависит от времени или не подтверждена. Сгруппируй места, до которых удобно добраться в один день.`;
-      field.hidden = false;
-      textarea.focus();
-      textarea.select();
-    } else {
-      window.open(event.submitter?.value === 'maps' ? maps(query) : research(query), '_blank', 'noopener,noreferrer');
-    }
+    if (query) window.open(maps(query), '_blank', 'noopener,noreferrer');
     return;
   }
   if (target.id !== 'auth') return;
@@ -921,13 +918,22 @@ app.addEventListener('submit', async event => {
   finally { submit.disabled = false; }
 });
 
+app.addEventListener('change', event => {
+  const { id, value } = event.target;
+  if (id === 'plan-day') selectedDay = value;
+  else if (id === 'map-filter') { mapFilter = value; activePin = ''; }
+  else return;
+  render();
+  document.getElementById(id)?.focus({ preventScroll: true });
+});
+
 async function actions(event) {
   const control = event.target.closest('button[data-action]');
   if (!control || !state?.trip || control.disabled) return;
   const { action, type, id, date, mode, food } = control.dataset;
   try {
     if (action === 'assistant') openAssistant(type);
-    if (action === 'add-menu') openAddMenu(type);
+    if (action === 'add-menu') openAddMenu(type || '', date);
     if (action === 'assistant-review' && edit.draft) {
       const { type: draftType, data } = edit.draft;
       openEditor(draftType, undefined, data);
@@ -948,7 +954,6 @@ async function actions(event) {
       if (page() === 'map') selectMapMarker(marker, true);
       else if (marker) { mapCamera = { center: marker.point, zoom: 15 }; location.hash = 'map'; }
     }
-    if (action === 'map-filter') { mapFilter = mode; activePin = ''; render(); }
     if (action === 'map-pin') selectMapMarker(mapMarkers().find(marker => marker.key === id), true);
     if (action === 'download') {
       control.disabled = true;
@@ -961,13 +966,8 @@ async function actions(event) {
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     }
     if (action === 'settings') openEditor('settings');
-    if (action === 'import') openImport(type);
-    if (action === 'import-back') openImport('route', edit.original);
-    if (action === 'jump-day') {
-      const target = document.querySelector('#day-' + date);
-      target?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: 'start' });
-    }
+    if (action === 'import') openImport(type, '', date);
+    if (action === 'import-back') openImport('route', edit.original, edit.date);
     if (action === 'edit') {
       const preset = { date: date || (type === 'route' ? trip().settings.start || today() : '') };
       if (food === 'true') preset.food = true;
@@ -978,7 +978,12 @@ async function actions(event) {
       openEditor(type, id, preset);
     }
     if (action === 'review') openEditor('review', id);
-    if (action === 'route-section') { section = mode; render(); }
+    if (action === 'route-section') {
+      section = mode;
+      if (page() === 'map') location.hash = 'route';
+      else render();
+    }
+    if (action === 'food-filter') { foodOnly = !foodOnly; render(); }
     if (action === 'expense-mode') { expenseMode = mode; render(); }
     if (action === 'plan-place') {
       const place = trip().wish.find(item => item.id === id);

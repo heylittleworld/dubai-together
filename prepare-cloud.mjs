@@ -1,6 +1,5 @@
-import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 
 const endpoint = process.argv[2] ? new URL(process.argv[2]) : null;
 if (endpoint && (endpoint.protocol !== 'https:' || endpoint.hostname !== 'functions.yandexcloud.net'
@@ -22,19 +21,42 @@ for (const file of ['index.html', 'sw.js', 'app.mjs', 'model.mjs', 'import.mjs',
 await writeFile(join(pages, '.nojekyll'), '');
 await writeFile(join(pages, 'config.js'), `export const cloudFunctionUrl = ${JSON.stringify(endpoint?.href || '')};\n`);
 
-const archive = join(output, 'yandex-function.zip');
-const staging = join(output, 'function-source');
-await Promise.all(['yandex-function', 'public'].map(path => mkdir(join(staging, path), { recursive: true })));
-const files = ['yandex-function/index.js', 'yandex-function/handler.mjs', 'yandex-function/supabase.mjs',
-  'public/model.mjs', 'public/import.mjs', 'public/assistant-input.mjs', 'vision.mjs', 'assistant-ai.mjs'];
-await Promise.all(files.map(file => copyFile(join(root, file), join(staging, file))));
-await writeFile(join(staging, 'index.js'), "module.exports = require('./yandex-function/index.js');\n");
-const entries = ['index.js', ...files];
-const command = process.platform === 'win32' ? ['tar.exe', ['-a', '-cf', archive, ...entries]] : ['zip', ['-q', archive, ...entries]];
-const result = spawnSync(command[0], command[1], { cwd: staging, stdio: 'inherit' });
-if (result.error || result.status !== 0) throw result.error || new Error('Не удалось создать ZIP функции.');
+// Each module keeps its own scope. The editor build uses only Node's built-ins and these named imports.
+const bundled = new Map();
+const blocks = [];
+async function bundle(file) {
+  if (bundled.has(file)) {
+    const completed = bundled.get(file);
+    if (!completed) throw new Error('Циклический импорт в ' + file);
+    return completed;
+  }
+  bundled.set(file, null);
+  let code = await readFile(join(root, file), 'utf8');
+  const imports = [...code.matchAll(/^import\s+\{([^}]+)\}\s+from\s+'([^']+)';[ \t]*$/gm)];
+  for (const [statement, names, specifier] of imports) {
+    const source = specifier.startsWith('node:') ? `require(${JSON.stringify(specifier)})`
+      : await bundle(posix.normalize(posix.join(posix.dirname(file), specifier)));
+    code = code.replace(statement, `const { ${names.trim().replace(/\s+as\s+/g, ': ')} } = ${source};`);
+  }
+  const exports = [];
+  code = code.replace(/^export\s+(?=(?:async\s+)?(?:function|const)\s+(\w+))/gm, (_, name) => {
+    exports.push(name);
+    return '';
+  });
+  if (/^(?:import|export)\s/m.test(code)) throw new Error('Неподдерживаемый импорт или экспорт в ' + file);
+  const id = 'part' + blocks.length;
+  blocks.push(`// ${file}\nconst ${id} = (() => {\n${code.trim()}\nreturn { ${exports.join(', ')} };\n})();`);
+  bundled.set(file, id);
+  return id;
+}
+
+const handler = await bundle('yandex-function/handler.mjs');
+const functionDirectory = join(output, 'yandex-function');
+await mkdir(functionDirectory, { recursive: true });
+const editorFile = join(functionDirectory, 'index.js');
+await writeFile(editorFile, `// Dubai Together. Вставьте этот файл целиком в редактор Yandex Cloud Functions.\n'use strict';\n\n${blocks.join('\n\n')}\n\nexports.handler = ${handler}.handle;\n`);
 
 console.log('GitHub Pages:', pages);
-console.log('Yandex Cloud Functions:', archive);
+console.log('Редактор Yandex Cloud Functions:', editorFile);
 console.log('Точка входа: index.handler');
 if (!endpoint) console.log('Перед публикацией Pages повторите сборку с HTTPS-адресом функции.');
