@@ -145,8 +145,8 @@ function header(title, actions = '') {
   return `<div class="section-head"><h1>${title}</h1><div class="actions">${actions}</div></div>`;
 }
 
-function panel(title, content, action = '') {
-  return `<section class="panel"><div class="section-head"><h2>${title}</h2>${action}</div>${content}</section>`;
+function panel(title, content, action = '', extraClass = '') {
+  return `<section class="panel ${extraClass}"><div class="section-head"><h2>${title}</h2>${action}</div>${content}</section>`;
 }
 
 function paidBreakdown(finance) {
@@ -203,7 +203,7 @@ function budget(finance) {
           ${cap ? `<p>${remaining < 0 ? 'Выше личного лимита' : 'Свободно по прогнозу'} · <strong>${fils(Math.abs(remaining))}</strong></p>` : ''}
         </div>`;
       }).join('')}
-    </div></details>`, '<a href="#profile">Лимиты</a>');
+    </div></details>`, '<a href="#profile">Лимиты</a>', 'budget-panel');
 }
 
 function home(finance) {
