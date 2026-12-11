@@ -64,8 +64,8 @@ const locationOf = item => validLocation(item.location) ? item.location : locati
 const mapLink = (type, item) => locationOf(item)
   ? button('На карте', 'map-show', 'subtle', actionData(type, item.id))
   : button('Отметить на карте', 'map-edit', 'subtle', actionData(type, item.id));
-const recordMenu = content => content ? `<details class="record-menu"><summary>Ещё</summary><div class="record-menu-content">${content}</div></details>` : '';
-const recordActions = (main, other) => `<div class="record-actions">${main}${recordMenu(other)}</div>`;
+const rowButton = (item, type, content) => `<button type="button" class="record-row" data-action="record"
+  ${actionData(type, item.id)}>${content}<span class="row-arrow" aria-hidden="true">›</span></button>`;
 
 async function apiFetch(path, method = 'GET', value) {
   const headers = method === 'GET' ? {} : { 'X-Dubai-Request': '1' };
@@ -114,7 +114,7 @@ function notify(text) {
 function debtText(debt) {
   const names = trip().settings.names;
   if (!debt) return 'Расчёт закрыт';
-  return `${names[debt > 0 ? 1 : 0]} → ${names[debt > 0 ? 0 : 1]}`;
+  return `К переводу · ${names[debt > 0 ? 1 : 0]} → ${names[debt > 0 ? 0 : 1]}`;
 }
 
 function header(title, actions = '') {
@@ -157,16 +157,16 @@ function budget(finance) {
 
 function home(finance) {
   const settings = trip().settings;
-  const timeline = sorted(trip().route).filter(item => !item.done).slice(0, 3);
-  return `<div class="hero"><div class="hero-content">
-    <h1>${settings.name === 'Dubai Together' ? 'Dubai, together.' : escape(settings.name)}</h1>
-    <p>${settings.start ? day(settings.start) + (settings.end ? ' — ' + day(settings.end) : '') : 'Сроки поездки можно задать в профиле.'}</p>
-    ${button('+ Добавить', 'add-menu', 'primary')}
-  </div></div>
-  <div class="sections">
-    ${panel('Ближайшие планы', timeline.length ? timeline.map(item => `<article class="entry"><div><h3>${escape(item.title)}</h3><p class="meta">${day(item.date)} ${escape(item.time)} · ${totalPrice(item)}</p></div></article>`).join('') : '<p class="empty">Пока ничего не запланировано.</p>', '<a href="#route">Открыть</a>')}
-    ${budget(finance)}
-  </div>`;
+  const next = sorted(trip().route).find(item => !item.done && item.date >= today());
+  const dates = settings.start ? day(settings.start) + (settings.end ? ' — ' + day(settings.end) : '') : '';
+  return `<div class="trip-heading"><h1>${escape(settings.name)}</h1>
+    ${dates ? `<p>${escape(dates)}</p>` : '<a href="#profile">Задать даты поездки</a>'}</div>
+    <div class="sections">
+      ${panel('Следующий план', next ? rowButton(next, 'route',
+        `<span class="record-icon" aria-hidden="true">◷</span><span class="record-copy"><strong>${escape(next.title)}</strong><span>${day(next.date)}${next.time ? ' · ' + escape(next.time) : ''}</span></span>`)
+        : '<p class="empty">Предстоящих событий пока нет.</p>', '<a href="#route">Все планы</a>')}
+      ${budget(finance)}
+    </div>`;
 }
 
 function expenseEntry(item, type) {
@@ -177,13 +177,16 @@ function expenseEntry(item, type) {
   const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
     : `${names[item.payer]} оплатила · ${item.category}`;
   const entryDate = booking ? item.paidDate : item.date;
-  return `<article class="entry"><div>
-    <h3>${escape(item.title)}${booking ? ' <span class="tag">Бронь</span>' : ''}</h3>
-    <p class="meta">${escape(detail)}${entryDate ? ' · ' + day(entryDate) : ''}</p>
-    <p><strong>${money(item.amount, item.currency)}${converted}</strong></p>
-    ${!transfer ? `<p class="meta">${escape(names[0])} ${format.format(item.share)}% · ${escape(names[1])} ${format.format(100 - item.share)}%</p>` : ''}
+  return `<article class="ledger-entry">
+    <button class="record-row" type="button" data-action="${booking ? 'record' : 'edit'}" ${actionData(type, item.id)}>
+      <span class="record-copy"><strong>${escape(item.title)}${booking ? ' · Бронь' : ''}</strong>
+        <span>${escape(detail)}${entryDate ? ' · ' + day(entryDate) : ''}</span>
+        ${!transfer ? `<span>${escape(names[0])} ${format.format(item.share)}% · ${escape(names[1])} ${format.format(100 - item.share)}%</span>` : ''}
+      </span><strong class="record-value">${money(item.amount, item.currency)}${converted}</strong>
+      <span class="row-arrow" aria-hidden="true">›</span>
+    </button>
     ${note(item)}${fileLinks(item.files)}
-    </div><div class="actions">${button('Изменить', 'edit', 'subtle', actionData(type, item.id))}</div></article>`;
+    </article>`;
 }
 
 function expenses(finance) {
@@ -193,7 +196,7 @@ function expenses(finance) {
     ...trip().bookings.filter(item => item.paid && item.amount > 0).map(item => ({ ...item, date: item.paidDate || item.date, type: 'bookings' })),
   ].filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
-  return header('Расходы', button('+ Расход', 'edit', 'primary', actionData('expenses'))) + `
+  return header('Расходы') + `
     <div class="sections">
       ${panel('Взаиморасчёты', `<p>${escape(debtText(finance.debt))} · <strong>${fils(Math.abs(finance.debt))}</strong></p>` +
         sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers')).join(''), button('Записать перевод', 'edit', 'subtle', actionData('transfers')))}
@@ -219,22 +222,16 @@ function dateList() {
 function itineraryEntry(item) {
   const expenses = trip().expenses.filter(expense => expense.routeId === item.id);
   const cost = expenses.length ? 'Факт · ' + fils(expenses.reduce((total, expense) => total + toFils(expense.amount, expense.rate), 0)) : totalPrice(item);
-  const address = item.address || item.title + ' Dubai';
-  return `<article class="entry ${item.done ? 'finished' : ''}"><div>
-    <h3>${escape(item.title)}${foodItem(item) ? ' <span class="tag food-tag">Еда</span>' : ''}</h3>
-    <p class="meta">${cost}${item.travel ? ' · В дороге ' + escape(item.travel) : ''}</p>
-    ${item.address ? `<p>${escape(item.address)}</p>` : ''}
-    ${note(item)}${fileLinks(item.files)}
-    ${recordActions(button(item.done ? 'Вернуть' : 'Посетили', 'done', 'subtle', actionData('route', item.id)) +
-      (locationOf(item) ? mapLink('route', item) : ''),
-      button('Изменить', 'edit', 'subtle', actionData('route', item.id)) +
-      (locationOf(item) ? '' : mapLink('route', item)) + external(item.link || maps(address), 'Google Maps') +
-      external(item.source, 'Источник цены') +
-      (!expenses.length && item.price !== 0 ? button('Записать оплату', 'route-spend', 'subtle', actionData('route', item.id)) : ''))}
-    </div></article>`;
+  return `<div class="timeline-record ${item.done ? 'is-visited' : ''}">
+    ${rowButton(item, 'route', `<span class="record-copy"><strong>${escape(item.title)}</strong><span>${foodItem(item) ? 'Еда · ' : ''}${cost}${item.travel ? ' · В дороге ' + escape(item.travel) : ''}</span></span>`)}
+    <button class="visit-button" type="button" data-action="done" ${actionData('route', item.id)}
+      aria-pressed="${item.done}" aria-label="${item.done ? 'Вернуть в планы' : 'Отметить как посещённое'}">${item.done ? '✓' : ''}</button></div>`;
 }
 
 const foodItem = item => item.food ?? isFood(item.title);
+const recordIcon = (item, type) => type === 'bookings'
+  ? ({ 'Отель': '⌂', 'Авиабилет': '✈', 'Трансфер': '↔', 'Экскурсия': '◇' }[item.kind] || '□')
+  : foodItem(item) ? '♨' : '◇';
 
 function timelineItem(item) {
   return `<li class="timeline-row ${foodItem(item) ? 'timeline-food' : ''}">
@@ -245,24 +242,10 @@ function timelineItem(item) {
 
 function placeEntry(item) {
   const reviews = item.reviews || [null, null];
-  const names = trip().settings.names;
   const placed = trip().route.find(event => event.wishId === item.id);
-  const subject = [item.title, item.area, 'Dubai'].filter(Boolean).join(' ');
-  return `<article class="entry"><div>
-    <h3>${escape(item.title)}${foodItem(item) ? ' <span class="tag food-tag">Еда</span>' : ''}</h3>
-    <p class="meta">${item.area ? escape(item.area) + ' · ' : ''}${totalPrice(item)}${placed ? ' · В маршруте ' + day(placed.date) : ''}</p>
-    ${item.address ? `<p>${escape(item.address)}</p>` : ''}
-    ${note(item)}${fileLinks(item.files)}
-    <div class="reviews">${reviews.map((review, i) => review ? `<div><strong>${escape(names[i])}</strong>
-      <span class="meta">${review.verdict ? ' · ' + escape(review.verdict) : ''}${review.rating ? ' · ' + review.rating + '/5' : ''}</span>
-      ${review.comment ? `<p class="detail">${escape(review.comment)}</p>` : ''}</div>` : '').join('')}</div>
-    ${recordActions((!placed ? button('В маршрут', 'plan-place', 'subtle', actionData('wish', item.id)) : '') +
-      (locationOf(item) ? mapLink('wish', item) : ''),
-      button(reviews[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData('wish', item.id)) +
-      button('Изменить', 'edit', 'subtle', actionData('wish', item.id)) + (locationOf(item) ? '' : mapLink('wish', item)) +
-      external(item.link || maps(subject), 'Google Maps') +
-      external(item.source || research(subject + ' official ticket price'), 'Цена и источник'))}
-    </div></article>`;
+  const summary = [item.area || (foodItem(item) ? 'Еда' : ''), totalPrice(item), placed ? day(placed.date) : '', reviews.some(Boolean) ? 'Есть оценки' : ''].filter(Boolean);
+  return rowButton(item, 'wish', `<span class="record-icon ${foodItem(item) ? 'record-food' : ''}" aria-hidden="true">${recordIcon(item, 'wish')}</span>
+    <span class="record-copy"><strong>${escape(item.title)}</strong><span>${escape(summary.join(' · '))}</span></span>`);
 }
 
 function planNavigation(current) {
@@ -285,8 +268,11 @@ function itinerary() {
     </form>
     ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : '<p class="empty">Сохраняйте сюда места, которые хотите обсудить.</p>'}
   </section>`;
-  const dayIndex = dates.length ? `<label class="field day-select">День поездки
-    <select id="plan-day">${dates.map(date => `<option value="${date}" ${date === selectedDay ? 'selected' : ''}>${day(date)}</option>`).join('')}</select></label>` : '';
+  const dayIndex = dates.length > 7 ? `<label class="field day-select">День поездки
+    <select id="plan-day">${dates.map(date => `<option value="${date}" ${date === selectedDay ? 'selected' : ''}>${day(date)}</option>`).join('')}</select></label>`
+    : dates.length ? `<div class="trip-days" aria-label="Дни поездки">${dates.map(date =>
+      `<button class="day-tile" type="button" data-action="choose-day" data-date="${date}" aria-pressed="${date === selectedDay}">
+      <strong>${Number(date.slice(8))}</strong><span>${day(date).split(',')[0]}</span></button>`).join('')}</div>` : '';
   const timeline = selectedDay ? (() => {
     const date = selectedDay;
     const events = sorted(trip().route.filter(item => item.date === date));
@@ -303,24 +289,14 @@ function itinerary() {
       ${events.length ? `<ol class="timeline">${events.map(timelineItem).join('')}</ol>` : '<p class="empty">День пока свободен.</p>'}
     </div></section>`;
   })() : '<p class="panel">Добавь событие с датой или укажи даты поездки в профиле.</p>';
-  const add = section === 'wish'
-    ? button('+ Место', 'edit', 'primary', actionData('wish') + (foodOnly ? ' data-food="true"' : ''))
-    : button('+ План', 'add-menu', 'primary', actionData('route') + ` data-date="${selectedDay}"`);
-  return header('Планы', add) + `<div class="sections">${planNavigation(section)}${section === 'days' ? dayIndex + timeline : places}</div>`;
+  return header('Планы') + `<div class="sections">${planNavigation(section)}${section === 'days' ? dayIndex + timeline : places}</div>`;
 }
 
 function bookings() {
-  return header('Брони', button('+ Бронь', 'add-menu', 'primary', actionData('bookings'))) +
+  return header('Брони', button('Из фото', 'import', 'subtle', actionData('bookings'))) +
     `<section class="panel">${trip().bookings.length ? sorted(trip().bookings).map(item =>
-      `<article class="entry"><div>
-      <h3>${escape(item.title)}</h3><p class="meta">${escape(item.kind)}${item.date ? ' · ' + day(item.date) : ''} ${escape(item.time)}${item.end ? ' — ' + day(item.end) : ''} ${escape(item.endTime || '')}</p>
-      <p>${item.amount ? money(item.amount, item.currency) : item.free ? 'Бесплатно' : 'Цена уточняется'} · ${item.paid ? 'Оплачено' : 'К оплате'}</p>
-      ${[item.address, item.reference && 'Бронь ' + item.reference, item.luggage && 'Багаж ' + item.luggage].filter(Boolean).map(value => `<p class="meta">${escape(value)}</p>`).join('')}
-      ${note(item)}${fileLinks(item.files)}
-      ${recordActions(button('Детали', 'edit', 'subtle', actionData('bookings', item.id)) + (locationOf(item) ? mapLink('bookings', item) : ''),
-        (locationOf(item) ? '' : mapLink('bookings', item)) + external(item.link, 'Открыть бронирование') +
-        (item.address ? external(maps(item.address), 'Google Maps') : ''))}
-      </div></article>`).join('')
+      rowButton(item, 'bookings', `<span class="record-icon" aria-hidden="true">${recordIcon(item, 'bookings')}</span>
+        <span class="record-copy"><strong>${escape(item.title)}</strong><span>${escape(item.kind)}${item.date ? ' · ' + day(item.date) : ''}${item.paid ? ' · Оплачено' : ''}</span></span>`)).join('')
       : '<p class="empty">Здесь будут отель, рейсы и другие брони.</p>'}</section>`;
 }
 
@@ -358,7 +334,7 @@ function selectMapMarker(marker, move) {
   const details = document.querySelector('#map-marker');
   details.hidden = false;
   details.innerHTML = `<div><h3>${escape(marker.title)}</h3>${marker.address ? `<p class="meta">${escape(marker.address)}</p>` : ''}</div>
-    <div class="actions">${button('Открыть запись', 'edit', 'subtle', actionData(marker.section, marker.id))}
+    <div class="actions">${button('Открыть запись', 'record', 'subtle', actionData(marker.section, marker.id))}
     ${external(maps(marker.point.lat + ',' + marker.point.lng), 'Маршрут в Google Maps')}</div>`;
 }
 
@@ -393,7 +369,8 @@ function render() {
   const activeTab = currentPage === 'map' ? 'route' : currentPage;
   const paidLine = trip().settings.names.map((user, i) => `<span><b>${escape(user)}</b> ${fils(finance.paid[i])}</span>`).join('');
   nav.innerHTML = `<a class="nav-balance" href="#expenses" aria-label="Кто сколько оплатил">${paidLine}</a>
-    <div class="nav-tabs">${tabs.map(([id, icon, label]) => `<a href="#${id}" ${id === activeTab ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span>${label}</a>`).join('')}</div>`;
+    <div class="dock-row"><div class="nav-tabs">${tabs.map(([id, icon, label]) => `<a href="#${id}" ${id === activeTab ? 'aria-current="page"' : ''}><span aria-hidden="true">${icon}</span>${label}</a>`).join('')}</div>
+    <button class="dock-add" type="button" data-action="quick-add" aria-label="Добавить">+</button></div>`;
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
   if (currentPage === 'map') {
     const markers = mapMarkers();
@@ -578,6 +555,49 @@ function showEditor() {
   dialog.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
+}
+
+function openRecord(type, id) {
+  const item = trip()[type]?.find(record => record.id === id);
+  if (!item) return notify('Запись уже удалена.');
+  edit = { type: 'record' };
+  document.querySelector('#editor-title').textContent = item.title;
+  const isBooking = type === 'bookings';
+  const isPlace = type === 'wish';
+  const isRoute = type === 'route';
+  const when = [day(item.date), item.time, item.end ? day(item.end) : '', item.endTime].filter(Boolean).join(' · ');
+  const amount = isBooking && item.amount ? money(item.amount, item.currency) : isBooking
+    ? (item.free ? 'Бесплатно' : 'Цена уточняется') : totalPrice(item);
+  const payment = isBooking && item.paid ? ['Оплачено', day(item.paidDate)].filter(Boolean).join(' · ') : '';
+  const info = [when, amount, payment, item.address, item.reference ? 'Номер ' + item.reference : '',
+    item.luggage ? 'Багаж: ' + item.luggage : '', item.travel ? 'В дороге ' + item.travel : ''].filter(Boolean);
+  const reviews = isPlace ? (item.reviews || []).map((review, i) => review
+    ? `<div><strong>${escape(trip().settings.names[i])}</strong>
+      <p class="meta">${escape([review.verdict, review.rating ? review.rating + '/5' : ''].filter(Boolean).join(' · '))}</p>
+      ${review.comment ? `<p class="detail">${escape(review.comment)}</p>` : ''}</div>` : '').join('') : '';
+  const navLink = isBooking ? external(item.link, 'Открыть бронь') : external(item.link, 'Открыть ссылку');
+  const source = item.source || (isPlace ? research(item.title + ' Dubai official ticket price') : '');
+  const placed = isPlace && trip().route.some(event => event.wishId === id);
+  const extra = (isPlace && !placed ? button('В маршрут', 'plan-place', 'subtle', actionData(type, id)) : '')
+    + (isPlace ? button(item.reviews?.[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData(type, id)) : '')
+    + (isRoute && item.price !== 0 && !trip().expenses.some(expense => expense.routeId === id)
+      ? button('Записать оплату', 'route-spend', 'subtle', actionData(type, id)) : '');
+  form.innerHTML = `<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>
+    ${note(item)}${fileLinks(item.files)}${reviews ? `<div class="reviews">${reviews}</div>` : ''}
+    <div class="actions record-links">${mapLink(type, item)}${extra}${navLink}
+    ${item.address ? external(maps(item.address), 'Google Maps') : ''}${external(source, 'Цена и источник')}</div>
+    <p class="form-error" role="alert" hidden></p>`
+    + editActions(button('Изменить', 'edit', 'primary', actionData(type, id)));
+  showEditor();
+}
+
+function openContextAdd() {
+  const current = page();
+  if (current === 'expenses') return openEditor('expenses');
+  if (current === 'bookings') return openAddMenu('bookings');
+  if (current === 'route' && section === 'wish') return openEditor('wish', undefined, { food: foodOnly });
+  if (current === 'route') return openAddMenu('route', selectedDay);
+  openAddMenu('');
 }
 
 function adjustSheetForKeyboard() {
@@ -933,7 +953,14 @@ async function actions(event) {
   const { action, type, id, date, mode, food } = control.dataset;
   try {
     if (action === 'assistant') openAssistant(type);
+    if (action === 'record') openRecord(type, id);
+    if (action === 'quick-add') openContextAdd();
     if (action === 'add-menu') openAddMenu(type || '', date);
+    if (action === 'choose-day') {
+      selectedDay = date;
+      render();
+      app.querySelector('[data-action="choose-day"][aria-pressed="true"]')?.focus({ preventScroll: true });
+    }
     if (action === 'assistant-review' && edit.draft) {
       const { type: draftType, data } = edit.draft;
       openEditor(draftType, undefined, data);
@@ -948,6 +975,7 @@ async function actions(event) {
     }
     if (action === 'map-edit') openEditor(type, id, { showMap: true });
     if (action === 'map-show') {
+      if (dialog.open) dialog.close();
       mapFilter = 'all';
       activePin = type + ':' + id;
       const marker = mapMarkers().find(marker => marker.key === activePin);
