@@ -34,52 +34,53 @@ export function locationFromLink(link) {
 
 export function markerData(markers){return {type:'FeatureCollection',features:markers.filter(m=>validLocation(m.point)).map(m=>({type:'Feature',geometry:{type:'Point',coordinates:[m.point.lng,m.point.lat]},properties:{key:m.key,kind:m.type,title:m.title}}))};}
 export function rasterStyle(){return {version:8,sources:{osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}},layers:[{id:'background',type:'background',paint:{'background-color':'#e5e9e9'}},{id:'osm',type:'raster',source:'osm',paint:{'raster-fade-duration':0}}]};}
+// Leaflet uses DOM raster tiles instead of WebGL. This avoids dependence on GPU context creation.
 let loading;
+const ASSET_HASH={js:'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',css:'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='};
+function loadAsset(kind,url){return new Promise((resolve,reject)=>{
+  const node=element(kind==='css'?'link':'script','');
+  if(kind==='css'){node.rel='stylesheet';node.href=url;}else node.src=url;
+  node.integrity=ASSET_HASH[kind];node.crossOrigin='anonymous';
+  const done=error=>{clearTimeout(timer);node.onload=node.onerror=null;if(error){node.remove();reject(Error('Не удалось загрузить Leaflet '+kind));}else resolve();};
+  const timer=setTimeout(()=>done(true),8000);node.onload=()=>done(false);node.onerror=()=>done(true);document.head.append(node);
+});}
 function loadLibrary(){
-  if(window.maplibregl)return Promise.resolve(window.maplibregl);
+  if(window.L?.map)return Promise.resolve(window.L);
   if(loading)return loading;
-  loading=new Promise((resolve,reject)=>{
-    const link=element('link','');link.rel='stylesheet';link.href=new URL('./vendor/maplibre-gl.css',import.meta.url).href;document.head.append(link);
-    const script=element('script','');script.src=new URL('./vendor/maplibre-gl.js',import.meta.url).href;
-    const timer=setTimeout(()=>{script.remove();reject(Error('Библиотека карты не загрузилась'));},15000);
-    script.onload=()=>{clearTimeout(timer);window.maplibregl?resolve(window.maplibregl):reject(Error('Библиотека карты недоступна'));};
-    script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('Библиотека карты недоступна'));};document.head.append(script);
-  }).catch(e=>{loading=null;throw e;});return loading;
+  // CSS first: a partial script load must not leave the map unstyled on retry.
+  loading=(async()=>{for(const kind of ['css','js']){const file='leaflet.'+kind;try{await loadAsset(kind,new URL('./vendor/'+file,import.meta.url).href);}catch{await loadAsset(kind,'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/'+file);}}if(!window.L?.map)throw Error('Leaflet API недоступен');return window.L;})().catch(e=>{loading=null;throw e;});return loading;
 }
-const ll=p=>[p.lng,p.lat];
-const point=p=>({lat:p.lat,lng:p.lng});
-const blank=()=>({version:8,sources:{},layers:[{id:'background',type:'background',paint:{'background-color':'#e5e8eb'}}]});
-// A small private trip has few points: native DOM markers avoid dependence on tile/style readiness.
+const ll=p=>[p.lat,p.lng];
+const point=p=>({lat:p.lat,lng:((p.lng+180)%360+360)%360-180});
 export function mountMap(root,{markers=[],selection,view,pick,onMarker,onView,onPoint}={}){
-  const viewport=element('div','maplibre-viewport'), controls=element('div','map-z-controls'), status=element('div','map-engine-status');
+  const viewport=element('div','leaflet-viewport'),controls=element('div','map-z-controls'),status=element('div','map-engine-status');
   status.setAttribute('role','status');root.append(viewport,controls,status);
-  let map,lib,dead=false,currentView=view,styleMode=0,observer,styleTimer,down,timer,ready=false;
-  const pins=new Map();const all=()=>pick?[]:markers.filter(m=>validLocation(m.point));
-  const show=message=>{status.textContent=message;status.hidden=!message;};
+  let map,lib,tiles,observer,dead=false,initializing=false,currentView=view,fitPending=!view&&!pick,tileLoaded=0,errors=0;
+  const pins=new Map(),all=()=>pick?[]:markers.filter(m=>validLocation(m.point));
+  function show(message,retry=false){status.textContent=message;status.hidden=!message;status.classList.toggle('can-retry',retry);if(retry){const button=element('button','map-retry');button.type='button';button.textContent='Повторить';button.onclick=()=>map?reloadTiles():void init();status.append(button);}}
   const control=(label,symbol,fn)=>{const b=element('button','map-control');b.type='button';b.title=label;b.setAttribute('aria-label',label);b.textContent=symbol;b.onclick=fn;controls.append(b);return b;};
   const center=()=>map?point(map.getCenter()):null;
-  function focus(p,z=15){if(!validLocation(p))return;currentView={center:p,zoom:z};if(map)map.jumpTo({center:ll(p),zoom:z,bearing:0,pitch:0});}
-  function fit(){if(!map)return;const items=all();if(!items.length){focus(dubai,11.5);return;}if(items.length===1){focus(items[0].point,14);return;}const bounds=new lib.LngLatBounds();items.forEach(m=>bounds.extend(ll(m.point)));const height=viewport.clientHeight;const padding=height>420?{top:Math.min(155,height*.25),bottom:Math.min(135,height*.22),left:35,right:48}:25;map.fitBounds(bounds,{padding,maxZoom:14.5,duration:0,bearing:0,pitch:0});}
+  function focus(p,z=15){if(!validLocation(p))return;fitPending=false;currentView={center:p,zoom:z};if(map)map.setView(ll(p),z,{animate:false});}
+  function fit(){if(!map){fitPending=true;return;}if(!viewport.clientWidth||!viewport.clientHeight){fitPending=true;return;}fitPending=false;const items=all();if(!items.length){focus(dubai,12);return;}if(items.length===1){focus(items[0].point,15);return;}const h=viewport.clientHeight;map.fitBounds(lib.latLngBounds(items.map(m=>ll(m.point))),{paddingTopLeft:[32,Math.min(150,h*.23)],paddingBottomRight:[52,Math.min(155,h*.23)],maxZoom:15,animate:false});}
   function paint(){if(!map||dead)return;const next=new Map(all().map(m=>[m.key,m]));for(const [key,entry] of pins){if(!next.has(key)){entry.marker.remove();pins.delete(key);}}
-    for(const [key,m] of next){let entry=pins.get(key);if(!entry){const b=element('button','dt-map-pin');b.type='button';b.onclick=e=>{e.stopPropagation();const item=pins.get(key)?.item;if(item)onMarker?.(item);};entry={button:b,marker:new lib.Marker({element:b,anchor:'center'}).setLngLat(ll(m.point)).addTo(map),item:m};pins.set(key,entry);}else if(entry.item.point.lat!==m.point.lat||entry.item.point.lng!==m.point.lng)entry.marker.setLngLat(ll(m.point));entry.item=m;entry.button.title=m.title;entry.button.setAttribute('aria-label',m.title);entry.button.style.setProperty('--pin',colors[m.type]||colors.wish);entry.button.innerHTML=`<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[m.type]||paths.wish}"/></svg>`;}
+    for(const [key,m] of next){let entry=pins.get(key);const icon=()=>lib.divIcon({className:'dt-map-pin leaflet-trip-pin',html:`<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="${colors[m.type]||colors.wish}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[m.type]||paths.wish}"/></svg>`,iconSize:[38,38],iconAnchor:[19,19]});
+      if(!entry){const marker=lib.marker(ll(m.point),{icon:icon(),title:m.title,keyboard:true}).addTo(map);entry={marker,item:m};pins.set(key,entry);marker.on('click',()=>onMarker?.(pins.get(key)?.item));}
+      else{if(entry.item.point.lat!==m.point.lat||entry.item.point.lng!==m.point.lng)entry.marker.setLatLng(ll(m.point));if(entry.item.type!==m.type)entry.marker.setIcon(icon());entry.item=m;}
+      const el=entry.marker.getElement();if(el){el.title=m.title;el.setAttribute('aria-label',m.title);}
+    }
   }
-  // Raster first: no vector glyph downloads or rotation, predictable on mobile Safari.
-  const styles=[rasterStyle(),'https://tiles.openfreemap.org/styles/positron'];
-  function style(i){if(!map)return;styleMode=i;ready=false;show('Загружаем подложку…');clearTimeout(styleTimer);map.setStyle(styles[i],{diff:false});styleTimer=setTimeout(()=>{if(!ready)show('Подложка пока недоступна · сохранённые метки остаются видимыми');},12000);}
+  function reloadTiles(){if(!map)return;tileLoaded=0;errors=0;show('Загружаем карту…');tiles?.remove();tiles=lib.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:19,keepBuffer:2,updateWhenIdle:true,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'});tiles.on('loading',()=>{tileLoaded=0;errors=0;});tiles.on('tileload',()=>{tileLoaded++;show('');});tiles.on('tileerror',()=>{errors++;if(errors>=3&&!tileLoaded)show('Подложка не загружается. Метки остаются доступными.',true);});tiles.on('load',()=>{if(tileLoaded)show('');else if(errors)show('Подложка недоступна.',true);});tiles.addTo(map);}
   control('Приблизить','+',()=>map?.zoomIn());control('Отдалить','−',()=>map?.zoomOut());
   if(!pick){const b=control('Показать все видимые точки','Все',fit);b.classList.add('fit-all');b.innerHTML='<span>⌖</span>Все';}
-  control('Сменить подложку','◫',()=>style((styleMode+1)%styles.length));
+  control('Перезагрузить подложку','↻',()=>map?reloadTiles():void init());
   if(pick){const marker=element('div','picker-center-marker');marker.setAttribute('aria-hidden','true');marker.innerHTML='<svg viewBox="0 0 40 52" width="40" height="52"><path d="M20 50C13 35 2 28 2 20a18 18 0 1 1 36 0c0 8-11 15-18 30Z" fill="#9273c6" stroke="white" stroke-width="2"/><circle cx="20" cy="20" r="6" fill="white"/></svg>';root.append(marker);}
-  async function init(){try{show('Загружаем карту…');lib=await loadLibrary();if(dead)return;const v=currentView;map=new lib.Map({container:viewport,style:blank(),center:ll(validLocation(v?.center)?v.center:validLocation(selection)?selection:dubai),zoom:v?.zoom??(pick?15:11.5),bearing:0,pitch:0,minZoom:3,maxZoom:19,maxPitch:0,renderWorldCopies:false,attributionControl:{compact:true},dragRotate:false,touchPitch:false,fadeDuration:0,maxTileCacheSize:160});
-    map.dragRotate?.disable();map.touchZoomRotate?.disableRotation();map.keyboard?.disableRotation?.();
-    map.on('style.load',()=>{if(dead)return;ready=true;clearTimeout(styleTimer);show('');if(styleMode===1){for(const l of map.getStyle().layers||[]){if(l.type==='symbol'&&l.layout?.['text-field']&&['place','poi','transportation_name'].includes(l['source-layer'])){try{map.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:en'],['get','name_en'],['get','name'],'']);}catch{}}}}paint();});
-    map.on('idle',()=>{if(!dead&&map.areTilesLoaded())show('');});
-    map.on('moveend',()=>{if(dead)return;const p=center();currentView={center:p,zoom:map.getZoom(),bearing:0};onView?.(currentView);});
-    map.on('error',e=>{if(e.sourceId)show('Часть подложки недоступна · попробуйте другую подложку');});
-    map.on('webglcontextlost',()=>show('Графика недоступна · откройте карту повторно'));
-    if(onPoint&&!pick){viewport.addEventListener('pointerdown',e=>{clearTimeout(timer);if(!e.isPrimary||e.target.closest('button')){down=null;return;}down={x:e.clientX,y:e.clientY};timer=setTimeout(()=>{if(!down||dead)return;const r=viewport.getBoundingClientRect();const p=map.unproject([down.x-r.left,down.y-r.top]);down=null;onPoint(point(p));},650);});viewport.addEventListener('pointermove',e=>{if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>8){clearTimeout(timer);down=null;}});for(const ev of ['pointerup','pointercancel','pointerleave'])viewport.addEventListener(ev,()=>{clearTimeout(timer);down=null;});}
-    observer=new ResizeObserver(()=>map?.resize());observer.observe(viewport);style(0);paint();if(!v&&!pick)fit();
-  }catch(e){if(!dead)show('Карта недоступна. Сохранённые места можно открыть из списка.');}}
+  function resize(){if(!map||dead)return;map.invalidateSize({pan:false,debounceMoveend:true});if(fitPending)fit();}
+  async function init(){if(dead||initializing||map)return;initializing=true;try{show('Загружаем карту…');lib=await loadLibrary();if(dead)return;const v=currentView;map=lib.map(viewport,{zoomControl:false,attributionControl:true,minZoom:3,maxZoom:19,worldCopyJump:true,preferCanvas:false,zoomAnimation:true,fadeAnimation:false,markerZoomAnimation:true,inertia:true,touchZoom:true,scrollWheelZoom:true});map.setView(ll(validLocation(v?.center)?v.center:validLocation(selection)?selection:dubai),v?.zoom??(pick?15:12),{animate:false});
+    map.on('moveend',()=>{if(dead)return;currentView={center:center(),zoom:map.getZoom(),bearing:0};onView?.(currentView);});
+    if(onPoint&&!pick)map.on('contextmenu',e=>{const p=point(e.latlng);if(validLocation(p))onPoint(p);});
+    if(typeof ResizeObserver==='function'){observer=new ResizeObserver(resize);observer.observe(viewport);}window.addEventListener?.('resize',resize);
+    reloadTiles();paint();resize();if(fitPending)fit();
+  }catch(e){if(!dead){console.warn('Dubai Together map initialization:',e?.name,e?.message);try{map?.remove();}catch{}map=null;tiles=null;observer?.disconnect();window.removeEventListener?.('resize',resize);pins.clear();show('Не удалось открыть карту. Сохранённые места доступны в списке.',true);}}finally{initializing=false;}}
   void init();
-  return {destroy(){dead=true;clearTimeout(timer);clearTimeout(styleTimer);observer?.disconnect();for(const e of pins.values())e.marker.remove();pins.clear();map?.remove();},setPoint(p){if(validLocation(p))focus(p);},focus,getCenter:center,fit,setView(v){if(v&&validLocation(v.center))focus(v.center,v.zoom);},setMarkers(next){const before=JSON.stringify(markerData(all()));markers=next;if(before!==JSON.stringify(markerData(all())))paint();}};
+  return {destroy(){dead=true;observer?.disconnect();window.removeEventListener?.('resize',resize);for(const e of pins.values())e.marker.remove();pins.clear();map?.remove();map=null;},setPoint(p){if(validLocation(p))focus(p);},focus,getCenter:center,fit,setView(v){if(v&&validLocation(v.center))focus(v.center,v.zoom);},setMarkers(next){const before=JSON.stringify(markerData(all()));markers=next;if(before!==JSON.stringify(markerData(all())))paint();}};
 }

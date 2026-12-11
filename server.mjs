@@ -43,6 +43,13 @@ const assets = new Map([
   ['/map.mjs', ['map.mjs', 'text/javascript; charset=utf-8']],
   ['/assistant-input.mjs', ['assistant-input.mjs', 'text/javascript; charset=utf-8']],
   ['/config.mjs', ['config.mjs', 'text/javascript; charset=utf-8']],
+  ['/vendor/leaflet.js', ['vendor/leaflet.js', 'text/javascript; charset=utf-8']],
+  ['/vendor/leaflet.css', ['vendor/leaflet.css', 'text/css; charset=utf-8']],
+  ['/vendor/images/layers.png', ['vendor/images/layers.png', 'image/png']],
+  ['/vendor/images/layers-2x.png', ['vendor/images/layers-2x.png', 'image/png']],
+  ['/vendor/images/marker-icon.png', ['vendor/images/marker-icon.png', 'image/png']],
+  ['/vendor/images/marker-icon-2x.png', ['vendor/images/marker-icon-2x.png', 'image/png']],
+  ['/vendor/images/marker-shadow.png', ['vendor/images/marker-shadow.png', 'image/png']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/sw.js', ['sw.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
@@ -146,7 +153,7 @@ async function auth(req, res, action) {
 async function request(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://upload.wikimedia.org; connect-src 'self' https://api.open-meteo.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://tile.openstreetmap.org https://upload.wikimedia.org https://cdn.jsdelivr.net; connect-src 'self' https://api.open-meteo.com https://open.er-api.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const authority = req.headers.host?.toLowerCase() || '';
   if (!localAuthority.test(authority) && authority !== publicHost) {
     throw problem(403, 'Этот адрес не настроен для поездки.');

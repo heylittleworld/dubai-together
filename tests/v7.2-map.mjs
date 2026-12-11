@@ -10,5 +10,5 @@ assert.equal(rasterStyle().sources.osm.tileSize,256);
 const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 assert(app.includes('if (!keepMap) { mapView?.destroy();'));
 assert(app.includes('mapView.setMarkers?.(mapMarkers());'));assert(!app.includes('mapView.setView(mapCamera)'));
-assert(readFileSync(new URL('../sw.js',import.meta.url),'utf8').includes('./vendor/maplibre-gl.js'));
+assert(readFileSync(new URL('../sw.js',import.meta.url),'utf8').includes('./vendor/leaflet.js'));
 console.log('PASS v7.2 coordinates, invalid points, raster fallback, persistent map integration, offline shell assets');

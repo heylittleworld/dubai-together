@@ -1331,3 +1331,48 @@ body:has(#app[data-section=map]) #sync-status{position:fixed;top:calc(var(--safe
 .map-world .map-control.fit-all{font-size:.68rem;line-height:1.05;width:48px;min-height:44px;white-space:normal;}.map-world .map-control.fit-all span{font-size:1.15rem;display:block;}.map-world .map-z-controls{justify-items:end;}
 .location-settings{display:grid;gap:8px;}.location-summary{display:flex;align-items:center;justify-content:space-between;gap:6px;}.location-summary .meta{min-width:0;overflow-wrap:anywhere;}.hotel-photo-placeholder{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;min-height:110px;text-align:center;border-radius:26px;background:radial-gradient(ellipse at 30% 0%,#fff9,transparent),linear-gradient(145deg,#f7e1d5b5,#e7d7f0a8);padding:16px;color:#78658b;font-size:.78rem;}.rates-attribution{display:block;font-size:.61rem;color:#6e6085;text-align:right;margin:0 0 7px;}
 .geocode-results:empty{display:none;}.geocode-results{display:grid;gap:6px;max-height:250px;overflow:auto;}.geocode-results .smart-result{background:#ffffff80;border-radius:20px;padding:8px;}
+
+/* v7.5: consistent glass cards, financial controls in Expenses only. */
+#app[data-section=expenses]>.expense-stack{gap:14px;min-width:0;}
+#app[data-section=expenses] .expense-stack>.panel{width:100%;margin:0;box-sizing:border-box;min-width:0;border-radius:26px;}
+#app[data-section=expenses] .expense-stack>.settlement{position:static;padding:16px;margin:0;}
+#app[data-section=expenses] .finance-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;}
+.finance-currency-label{font-size:.72rem;color:var(--muted);}
+#app[data-section=expenses] .currency-switch{display:inline-flex;flex:0 0 auto;align-items:center;gap:2px;margin:0;padding:3px;border:1px solid #fff9;border-radius:999px;background:#d9c8ee66;box-shadow:inset 0 1px 3px #8f6fb522;}
+#app[data-section=expenses] .currency-switch .chip{flex:none;min-height:28px;height:28px;min-width:42px;width:auto;padding:3px 8px;font-size:.68rem;line-height:1;border:1px solid transparent;border-radius:999px;box-shadow:none;background:transparent;color:#654980;}
+#app[data-section=expenses] .currency-switch .chip[aria-pressed=true]{border-color:#fff9;background:linear-gradient(145deg,#fff9,#c4a8e8b3);color:#55327d;box-shadow:0 2px 6px #8064a633,inset 0 1px 2px #fff;}
+#app[data-section=expenses] .settlement-head{grid-template-columns:38px minmax(0,1fr);gap:10px;align-items:center;}
+#app[data-section=expenses] .settlement-head>.btn{grid-column:2;min-height:34px;width:auto;}
+#app[data-section=home] .budget-panel .budget-cards>div{background:transparent;box-shadow:none;border:0;padding:0;}
+#app[data-section=home] .balance-card{margin:0;width:100%;box-sizing:border-box;}
+#app[data-section]:not([data-section=map]) .club-event,#app[data-section]:not([data-section=map]) .ledger-entry{background:radial-gradient(ellipse at 12% 0%,#ffffffa8,transparent 70%),linear-gradient(145deg,#fff9ff85,#dfcfee75);border:1px solid #ffffffad;border-radius:23px;box-shadow:inset 0 1px 2px #ffffffdf,inset 0 -2px 5px #ad94cc1c,0 5px 12px #71539616;overflow:hidden;min-width:0;}
+#app[data-section] .club-event,#app[data-section] .club-timeline-row:last-child .club-event{padding:10px 10px 9px;border-bottom:1px solid #ffffffad;}
+#app[data-section] .club-event-main{padding:1px 0;align-items:center;}
+#app[data-section] .club-event .club-visit{margin-top:5px;margin-bottom:0;min-height:29px;font-size:.68rem;}
+#app[data-section] .club-timeline{gap:0;}
+#app[data-section] .club-event>.place-photo{margin:8px 0 1px;border-radius:17px;}
+#app[data-section] .club-event>.attached-photo[hidden]{display:none;}
+#app[data-section]:not([data-section=map]) .ledger-entry .record-row{background:transparent;border:0;box-shadow:none;border-radius:22px;padding:12px 10px;gap:8px;}
+#app[data-section] .ledger-entry+.ledger-entry{margin-top:8px;}
+#app[data-section] .ledger-entry .record-value{max-width:39%;font-size:.78rem;line-height:1.35;}
+#app[data-section=home] .panel>.record-row{border:1px solid #ffffffad;border-radius:20px;margin-top:8px;padding:10px;background:linear-gradient(145deg,#fff9,#e9d9f478);}
+.finance-limits .personal-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.finance-limits .personal-cards>div{border-radius:17px;padding:10px;min-width:0;overflow-wrap:anywhere;}
+.finance-limits .total-limit{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.currency-panel .rate-line{font-size:.84rem;font-weight:650;color:#60467f;}
+.currency-panel .rate-meta,.currency-panel .rates-attribution{font-size:.65rem;color:var(--muted);text-align:left;margin:5px 0;}
+.currency-panel details{border-top:1px solid #ac94cb30;margin-top:10px;padding-top:9px;}
+.currency-panel details>summary{font-size:.82rem;font-weight:650;color:#654980;cursor:pointer;}
+.currency-panel .converter-grid{margin-top:8px;grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,.8fr));gap:6px;}
+.currency-panel .converter-grid .field{font-size:.64rem;}
+.currency-panel .converter-grid :is(input,select){min-height:37px;padding:6px;font-size:.78rem;}
+.currency-panel .converter-grid .convert-result{grid-column:1/-1;background:#ffffff75;border-radius:16px;padding:9px;font-size:1.02rem;}
+.leaflet-viewport{position:absolute;inset:0;overflow:hidden;isolation:isolate;z-index:0;background:#e8e9e5;}
+.leaflet-viewport .leaflet-tile{max-width:none!important;max-height:none!important;}
+.leaflet-viewport .leaflet-control-attribution{background:#fffc;max-width:100%;font-size:10px;}
+.map-world .leaflet-bottom{bottom:calc(var(--safe-bottom) + 77px);}
+.leaflet-viewport .leaflet-trip-pin{display:grid;place-items:center;box-sizing:border-box;}
+.map-engine-status.can-retry{pointer-events:auto;z-index:5;}
+.map-retry{display:block;margin-top:6px;border:1px solid #d5c6e8;border-radius:16px;background:#fff;color:#654980;padding:6px 12px;}
+@media (max-width:350px){.currency-panel .converter-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.currency-panel .converter-grid .field:first-child{grid-column:1/-1;}}
+#app[data-section=expenses]:not([data-section=home]):not([data-section=map])>.sections.expense-stack{gap:14px;}

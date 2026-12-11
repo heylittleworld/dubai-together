@@ -96,11 +96,11 @@ const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`
 const displayCurrencyKey = 'dubai-together-display-currency:' + appRoot.pathname;
 function displayCurrency(){try{const c=localStorage.getItem(displayCurrencyKey);if(currencies.includes(c)&&trip()?.settings.rates[c]>0)return c;}catch{}return 'AED';}
 const fils = value => {const c=displayCurrency();return money(value / 100 / (trip()?.settings.rates[c]||1),c);};
-function currencySwitch(){return `<div class="currency-switch" aria-label="Валюта отображения">${currencies.map(c=>`<button type="button" class="chip" data-action="display-currency" data-mode="${c}" aria-pressed="${displayCurrency()===c}" ${trip().settings.rates[c]>0?'':'disabled'}>${c}</button>`).join('')}</div>${trip().settings.ratesMode==='auto'?'<a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a>':''}`;}
+function currencySwitch(){return `<div class="currency-switch" aria-label="Валюта отображения">${currencies.map(c=>`<button type="button" class="chip" data-action="display-currency" data-mode="${c}" aria-pressed="${displayCurrency()===c}" ${trip().settings.rates[c]>0?'':'disabled'}>${c}</button>`).join('')}</div>`;}
 function ratePayload(data){const a=Number(data?.rates?.AED),r=Number(data?.rates?.RUB),stamp=Number(data?.time_last_update_unix);if(data?.result!=='success'||data.base_code!=='USD'||!(a>0&&a<=1000&&r>0&&a/r>=.000001&&a/r<=1000)||!Number.isFinite(stamp)||stamp<=0)throw Error('Не удалось получить корректный курс');return {rates:{AED:1,USD:a,RUB:a/r},ratesUpdatedAt:new Date(stamp*1000).toISOString(),ratesMode:'auto'};}
 let ratesPending=false,ratesAttempt=0;
 async function refreshRates(force=false){if(!state?.trip||ratesPending||document.hidden||!navigator.onLine)return false;const settings=trip().settings;if(!force&&(settings.ratesMode!=='auto'||Date.now()-Date.parse(settings.ratesUpdatedAt||0)<86400000||Date.now()-ratesAttempt<3600000||dialog.open||writes))return false;ratesPending=true;ratesAttempt=Date.now();const initialSession=readSession();const initialRates=structuredClone(settings.rates),initialMode=settings.ratesMode;const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch('https://open.er-api.com/v6/latest/USD',{signal:controller.signal});if(!response.ok)throw Error('Сервис курсов недоступен');const result=ratePayload(await response.json());if(!state?.trip||readSession()!==initialSession)return false;if(!force&&trip().settings.ratesMode!=='auto')return false;await changeTrip(next=>{if(!equal(next.settings.rates,initialRates)||next.settings.ratesMode!==initialMode)throw Error('Курсы уже изменены. Повторите обновление.');Object.assign(next.settings,result);});return true;}finally{clearTimeout(timer);ratesPending=false;}}
-function rateSummary(){const r=trip().settings.rates;return [r.RUB>0?'1 AED ≈ '+money(1/r.RUB,'RUB'):'',r.USD>0?'1 USD ≈ '+money(r.USD,'AED'):''].filter(Boolean).join(' · ')||'Укажите курсы в профиле';}
+function rateSummary(){const r=trip().settings.rates;return [r.RUB>0?'1 AED ≈ '+money(1/r.RUB,'RUB'):'',r.USD>0?'1 USD ≈ '+money(r.USD,'AED'):''].filter(Boolean).join(' · ')||'Курсы не заданы';}
 const day = value => value ? displayDate.format(new Date(value + 'T00:00:00Z')) : '';
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dubai' }).format(new Date());
 const trip = () => state.trip;
@@ -116,7 +116,7 @@ function recordPhoto(item){const publicPhoto=placePhoto(item);const file=[...(it
 let photoUrls=new Map();let photoPending=new Map();
 function clearPhotoUrls(){for(const url of photoUrls.values())URL.revokeObjectURL(url);photoUrls.clear();photoPending.clear();}
 async function photoUrl(id){if(photoUrls.has(id))return photoUrls.get(id);if(photoPending.has(id))return photoPending.get(id);const session=readSession();const promise=(async()=>{let blob=offlineDoc?.uploads?.find(f=>f.id===id)?.blob||offlineDoc?.fileCache?.find(f=>f.id===id)?.blob;if(!blob){blob=await (await apiFetch('attachments/'+id)).blob();if(offlineDoc&&offlineKey){const cached=blob;await locked(async()=>{if(offlineDoc&&readSession()===session)await persistOffline({...offlineDoc,fileCache:[...(offlineDoc.fileCache||[]).filter(f=>f.id!==id),{id,blob:cached}]});}).catch(()=>{});}}if(!/^image\/(jpeg|png|webp|heic|heif)$/i.test(blob.type))throw Error('Файл не является фото');if(readSession()!==session)throw Error('Сессия изменена');const url=URL.createObjectURL(blob);photoUrls.set(id,url);return url;})().finally(()=>photoPending.delete(id));photoPending.set(id,promise);return promise;}
-function hydratePhotos(root){for(const img of root.querySelectorAll('img[data-photo-id]')){if(img.dataset.loading)return;img.dataset.loading='1';const fallback=img.nextElementSibling;img.onload=()=>{img.hidden=false;if(fallback)fallback.hidden=true;};img.onerror=()=>{img.hidden=true;if(fallback){fallback.hidden=false;fallback.textContent='Фото не удалось открыть. Исходный файл доступен в редакторе записи.';}};photoUrl(img.dataset.photoId).then(url=>{if(img.isConnected)img.src=url;}).catch(()=>{if(fallback&&fallback.isConnected)fallback.textContent='Фото пока недоступно';});}}
+function hydratePhotos(root){for(const img of root.querySelectorAll('img[data-photo-id]')){if(img.dataset.loading)return;img.dataset.loading='1';const fallback=img.nextElementSibling;img.onload=()=>{img.hidden=false;if(fallback)fallback.hidden=true;};img.onerror=()=>{img.hidden=true;if(fallback){fallback.hidden=false;fallback.textContent='Фото недоступно';if(img.closest('.club-event'))img.closest('.attached-photo').hidden=true;}};photoUrl(img.dataset.photoId).then(url=>{if(img.isConnected)img.src=url;}).catch(()=>{if(fallback&&fallback.isConnected){fallback.textContent='Фото недоступно';if(img.closest('.club-event'))img.closest('.attached-photo').hidden=true;}});}}
 const fileLinks = files => files?.length ? `<div class="files">${files.map(file => cloud
   ? `<button type="button" class="file-link" data-action="download" data-id="${escape(file.id)}" data-name="${escape(file.name)}">${escape(file.name)}</button>`
   : `<a href="/api/attachments/${escape(file.id)}">${escape(file.name)}</a>`).join('')}</div>` : '';
@@ -430,8 +430,7 @@ function budget(finance) {
   const projected = finance.total + pending;
   const rest = limit - projected;
   const progress = limit ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
-  return panel(iconBadge('wallet') + 'Бюджет поездки', `${currencySwitch()}
-    <div class="grid budget-cards">
+  return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
       <div><span class="meta">Фактические расходы</span><strong>${fils(finance.total)}</strong></div>
     </div>
     ${paidBreakdown(finance)}
@@ -440,19 +439,19 @@ function budget(finance) {
       <div><span class="meta">Прогноз на поездку</span><strong>${fils(projected)}</strong></div>
     </div>
     ${progress}
-    <p class="budget compact-budget-note">${limit ? (rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)) : 'Общий лимит можно задать в профиле.'}</p>
-    ${planned.unknown ? `<p class="budget-unknown">${icon('clock')} Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}
-    <details class="budget-details"><summary>Личные лимиты и доли</summary><div class="grid personal-cards">
-      ${settings.names.map((name, i) => {
-        const cap = toFils(settings.personal?.[i] || 0, 1);
-        const remaining = cap - finance.shares[i] - planned.pending[i];
-        return `<div><h3>${escape(name)}</h3>
-          <p>Доля в расходах · <strong>${fils(finance.shares[i])}</strong></p>
-          <p>Предстоит по плану · <strong>${fils(planned.pending[i])}</strong></p>
-          ${cap ? `<p>${remaining < 0 ? 'Выше личного лимита' : 'Свободно по прогнозу'} · <strong>${fils(Math.abs(remaining))}</strong></p>` : ''}
-        </div>`;
+    ${limit ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)}</p>` : ''}
+    `, '', 'budget-panel');
+}
+
+function personalBudget(finance) {
+  const settings=trip().settings, planned=forecast(trip());
+  return panel(iconBadge('wallet')+'Лимиты и доли', `<div class="grid personal-cards">
+      ${settings.budget ? `<div class="total-limit"><span class="meta">Общий лимит</span><strong>${fils(toFils(settings.budget,1))}</strong></div>` : ''}
+      ${settings.names.map((name,i)=>{
+        const cap=toFils(settings.personal?.[i]||0,1), remaining=cap-finance.shares[i]-planned.pending[i];
+        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${fils(finance.shares[i])}</strong></p>${cap?`<p>Личный лимит · <strong>${fils(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно по прогнозу'} · <strong>${fils(Math.abs(remaining))}</strong></p>`:''}</div>`;
       }).join('')}
-    </div></details>`, '<a href="#profile">Лимиты</a>', 'budget-panel');
+    </div>${planned.unknown ? `<p class="meta finance-unknown">Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}`,button('Настроить','limits-settings','subtle'),'finance-limits');
 }
 
 // Public weather only: no trip records or personal data leave the app.
@@ -523,7 +522,7 @@ function home(finance) {
       <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'map' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="map-all"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<strong>${title}</strong><b>${count}</b></a>`).join('')}</div>
       ${budget(finance)}
-      <a class="rate-bubble" href="#profile">${iconBadge('transfer','yellow')}<span>${escape(rateSummary())}${trip().settings.ratesMode==='auto'?'<small>Курс справочный · ExchangeRate-API</small>':''}</span>${icon('arrow')}</a>
+
       <a class="balance-card" href="#expenses">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong><small>${escape(debtText(finance.debt))}</small></span>
         <b>${fils(Math.abs(finance.debt))}</b>${icon('arrow')}</a>
       ${panel(iconBadge('calendar') + 'Ближайшие планы', next.length ? next.map(item => rowButton(item, 'route',
@@ -573,10 +572,9 @@ function expenses(finance) {
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
   const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
     + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'));
-  return header('Расходы') + `${currencySwitch()}
-    <div class="sections">
+  return header('Расходы') + `<div class="sections expense-stack">
       ${duplicateNotice}
-        <section class="panel finance-total"><div class="finance-head"><div><p>Всего потрачено</p><strong>${fils(finance.total)}</strong></div>
+        <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${fils(finance.total)}</strong></div>
           ${limit ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
           ${paidBreakdown(finance)}</section>
         <section class="panel settlement"><div class="settlement-head">${iconBadge('transfer', 'yellow')}<div><h2>Взаиморасчёты</h2><p>${escape(debtText(finance.debt))}</p><strong>${fils(Math.abs(finance.debt))}</strong></div>
@@ -584,6 +582,8 @@ function expenses(finance) {
           ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers')).join('')}</details>` : ''}</section>
         ${categoriesList}
         ${fullHistory}
+        ${personalBudget(finance)}
+        ${currencyPanel()}
     </div>`;
 }
 
@@ -624,7 +624,7 @@ function timelineItem(entry) {
   return `<li class="club-timeline-row tone-${tone}">
     <div class="club-time"><span>${time ? escape(time) : '—'}</span>${endTime ? `<small>${escape(endTime)}</small>` : ''}</div>
     <div class="club-event ${item.done ? 'is-visited' : ''}">
-      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}${booking?`<span class="club-event-meta">${escape(cost)}</span>`:''}</span>${icon('arrow')}</button>
+      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}</span>${icon('arrow')}</button>
       ${recordPhoto(item)||(!item.photoHidden?recordPhoto(place):'')}${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
     </div></li>`;
 }
@@ -745,11 +745,11 @@ function openMapSearch(){
   form.innerHTML=`<label class="field">Название или адрес<input name="query" required maxlength="200" placeholder="Например, кафе в Dubai Marina"></label><div id="map-local-results"></div><div id="photo-results" aria-live="polite"></div><p class="form-error" role="alert" hidden></p>${editActions('<button type="submit" class="btn primary">Найти</button>')}`;showEditor();
 }
 function checklistPanel(){const tasks=Object.entries(trip().settings.checklist||{}).filter(([,v])=>v!==null);return panel(iconBadge('check','mint')+'Чек-лист',`<div class="checklist-items">${tasks.map(([id,t])=>`<div class="checklist-row"><button type="button" class="chip" data-action="checklist-toggle" data-id="${id}" aria-pressed="${t.done}">${icon(t.done?'check':'plus')}</button><span class="${t.done?'task-done':''}">${escape(t.title)}</span>${button('×','checklist-delete','subtle',`data-id="${id}"`)}</div>`).join('')||'<p class="meta">Добавьте вещи и задачи для поездки.</p>'}</div><form id="checklist-form" class="inline-tool"><input name="title" maxlength="150" required placeholder="Новая задача" aria-label="Новая задача"><button class="btn primary" type="submit">+</button></form>`);}
-function converterPanel(){const opts=currencies.map(c=>`<option>${c}</option>`).join('');return panel(iconBadge('transfer','yellow')+'Конвертер валют',`<p class="meta">Курс из настроек поездки · работает офлайн</p><div class="converter-grid"><label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="100"></label><label class="field">Из валюты<select id="convert-from">${opts}</select></label><label class="field converter-target">В валюту<select id="convert-to">${currencies.map(c=>`<option ${c==='RUB'?'selected':''}>${c}</option>`).join('')}</select></label></div><output id="convert-result" class="convert-result" aria-live="polite"></output>`);}
-function paintConverter(){const amount=app.querySelector('#convert-amount'),out=app.querySelector('#convert-result');if(!amount||!out)return;const rates=trip().settings.rates,a=app.querySelector('#convert-from').value==='AED'?1:rates[app.querySelector('#convert-from').value],b=app.querySelector('#convert-to').value==='AED'?1:rates[app.querySelector('#convert-to').value];out.textContent=a>0&&b>0&&amount.value!==''&&Number.isFinite(+amount.value)&&+amount.value>=0?money(+amount.value*a/b,app.querySelector('#convert-to').value):'Укажите сумму и курсы в профиле';}
+function converterPanel(){const opts=currencies.map(c=>`<option>${c}</option>`).join('');return `<details class="converter-details"><summary>Конвертер валют</summary><div class="converter-grid"><label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="100"></label><label class="field">Из валюты<select id="convert-from">${opts}</select></label><label class="field">В валюту<select id="convert-to">${currencies.map(c=>`<option ${c==='RUB'?'selected':''}>${c}</option>`).join('')}</select></label><output id="convert-result" class="convert-result" aria-live="polite"></output></div></details>`;}
+function currencyPanel(){const settings=trip().settings;return panel(iconBadge('transfer','yellow')+'Валюты',`<p class="rate-line">${escape(rateSummary())}</p><p class="rate-meta">${settings.ratesUpdatedAt?'Обновлено '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручной курс'}${settings.ratesMode==='auto'?' · авто':''} · доступно офлайн</p><details class="currency-settings-details"><summary>Настройки курса</summary><div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}${button('Настроить вручную','currency-settings','subtle')}</div></details>${converterPanel()}${settings.ratesMode==='auto'?'<a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a>':''}`,'','currency-panel');}
+function paintConverter(){const amount=app.querySelector('#convert-amount'),out=app.querySelector('#convert-result');if(!amount||!out)return;const rates=trip().settings.rates,a=app.querySelector('#convert-from').value==='AED'?1:rates[app.querySelector('#convert-from').value],b=app.querySelector('#convert-to').value==='AED'?1:rates[app.querySelector('#convert-to').value];out.textContent=a>0&&b>0&&amount.value!==''&&Number.isFinite(+amount.value)&&+amount.value>=0?money(+amount.value*a/b,app.querySelector('#convert-to').value):'Нет курса или суммы';}
 function settingsPage() {
   const settings = trip().settings;
-  const rates = currencies.slice(1).map(currency => settings.rates[currency] ? `1 ${currency} = ${formatRate(settings.rates[currency])} AED` : `${currency} · курс не задан`);
   const share = state.joined ? '<p>Оба аккаунта подключены. Изменения синхронизируются при подключении к серверу.</p>' :
     `<p>Приглашение можно использовать один раз в течение 24 часов.</p>${inviteLink ? `
       <label class="field">Ссылка<input id="invite-link" readonly value="${escape(inviteLink)}"></label>
@@ -757,11 +757,9 @@ function settingsPage() {
       ${local && !cloud ? '<p class="meta">Этот адрес доступен только на текущем компьютере. Для другого телефона используйте опубликованное приложение.</p>' : ''}
     ` : ''}`;
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
-    ${panel(iconBadge('calendar','lilac') + 'Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
+    ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel(iconBadge('transfer','yellow')+'Валюты',`<p>${escape(rateSummary())}</p><p class="meta">${settings.ratesUpdatedAt?'Курс обновлён '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручные курсы поездки'} · ${settings.ratesMode==='auto'?'автообновление включено':'автообновление выключено'} · сохранённые значения доступны офлайн. Старые операции не пересчитываются. <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a> (справочный курс).</p>${currencySwitch()}<div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}${button('Настроить вручную','currency-settings','subtle')}</div>`)}
-    ${converterPanel()}
-    ${panel('Версия приложения · v7.4',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.5',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -890,12 +888,11 @@ function createFields(type, item) {
   if (type === 'settings') {
     const settings = trip().settings;
     if(item.currencyOnly)return `<p class="meta">Курс указывается в AED за 1 единицу валюты. Существующие операции не пересчитываются.</p>`+pair(...currencies.slice(1).map(currency=>field(`AED за 1 ${currency}`,currency,settings.rates[currency]||'','number','min="0.000001" max="1000" step="any"')));
+    if(item.limitsOnly)return field('Общий лимит, AED','budget',settings.budget||'','number','min="0" max="10000000" step="0.01"')+pair(...names.map((name,i)=>field(`Личный лимит · ${name}, AED`,'personal'+i,settings.personal?.[i]||'','number','min="0" max="10000000" step="0.01"')));
     return field('Название поездки', 'name', settings.name, 'text', 'required maxlength="80"') +
       pair(field('Начало', 'start', settings.start, 'date'), field('Конец', 'end', settings.end, 'date')) +
       pair(field('Имя первой участницы', 'name0', names[0], 'text', 'required maxlength="45"'),
-        field('Имя второй участницы', 'name1', names[1], 'text', 'required maxlength="45"')) +
-      field('Общий лимит, AED', 'budget', settings.budget || '', 'number', 'min="0" max="10000000" step="0.01"') +
-      pair(...names.map((name, i) => field(`Личный лимит · ${name}, AED`, 'personal' + i, settings.personal?.[i] || '', 'number', 'min="0" max="10000000" step="0.01"'))) ;
+        field('Имя второй участницы', 'name1', names[1], 'text', 'required maxlength="45"'));
   }
   if (type === 'review') {
     const mine = comments(item);
@@ -969,7 +966,7 @@ function openEditor(type, id, preset = {}) {
   pointPicker?.destroy();pointPicker=undefined;
   const item = existing ? (preset.assistantPatch ? {...existing,...preset.assistantPatch} : existing) : preset;
   edit = { type, id, item, original: key === 'settings' ? trip().settings : existing, files: new Map(), point: locationOf(item) };
-  document.querySelector('#editor-title').textContent = type === 'settings' ? (item.currencyOnly?'Курсы валют':'Настройки поездки')
+  document.querySelector('#editor-title').textContent = type === 'settings' ? (item.currencyOnly?'Курсы валют':item.limitsOnly?'Лимиты расходов':'Настройки поездки')
     : type === 'review' ? 'Моё мнение · ' + item.title : labels[type];
   const source = preset.importText ? `<p class="meta">Проверь даты, адрес и сумму перед сохранением. Цену можно добавить позже.</p>
     <details><summary>Исходный текст</summary><pre class="import-original">${escape(preset.importText)}</pre></details>` : '';
@@ -1303,12 +1300,12 @@ async function saveEditor(event) {
     let update;const newUploads=[];
     if (!unchanged(key, id, original, type)) throw new Error('Эта запись изменилась в другом окне. Откройте её заново.');
     if (type === 'settings'&&item.currencyOnly){const rates={AED:1,RUB:numeric('RUB'),USD:numeric('USD')};update=next=>{Object.assign(next.settings,{rates,ratesMode:'manual',ratesUpdatedAt:new Date().toISOString()});};}
+    else if (type === 'settings'&&item.limitsOnly){const budget=numeric('budget'),personal=[numeric('personal0'),numeric('personal1')];update=next=>{Object.assign(next.settings,{budget,personal});};}
     else if (type === 'settings') {
       const start = text('start');
       const end = text('end') || (start ? daysFrom(start, 3) : '');
       if ((end && !start) || (start && end < start)) throw new Error('Проверьте начало и конец поездки.');
-      const settings = { name: text('name'), start, end, names: [text('name0'), text('name1')], budget: numeric('budget'),
-        personal: [numeric('personal0'), numeric('personal1')] };
+      const settings = { name: text('name'), start, end, names: [text('name0'), text('name1')] };
       update = next => { next.settings = {...next.settings,...settings}; };
     } else if (type === 'review') {
       const review = { verdict: text('verdict'), rating: numeric('rating'), comment: text('comment'), priority:data.has('priority') };
@@ -1605,6 +1602,7 @@ async function actions(event) {
     }
     if(action==='display-currency'){if(currencies.includes(mode)&&trip().settings.rates[mode]>0){try{localStorage.setItem(displayCurrencyKey,mode);}catch{}render();}return;}
     if(action==='refresh-rates'){if(!navigator.onLine)throw Error('Нет интернета. Используются сохранённые курсы.');control.disabled=true;if(await refreshRates(true))notify('Курсы обновлены · автообновление включено');return;}
+    if(action==='limits-settings'){openEditor('settings',undefined,{limitsOnly:true});return;}
     if(action==='currency-settings'){openEditor('settings',undefined,{currencyOnly:true});return;}
     if(action==='disable-auto-rates'){await changeTrip(next=>{next.settings.ratesMode='manual';});notify('Автообновление выключено');return;}
     if(action==='check-update'){if(!navigator.onLine)throw Error('Для обновления нужен интернет');const reg=await navigator.serviceWorker?.getRegistration();if(!reg)throw Error('Service Worker недоступен');await reg.update();if(reg.installing||reg.waiting){const worker=reg.installing||reg.waiting;notify('Обновление загружается…');await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Обновление ещё загружается. Повторите проверку позже.')),25000);const check=()=>{if(worker.state==='activated'){clearTimeout(timeout);worker.removeEventListener('statechange',check);resolve();}else if(worker.state==='redundant'){clearTimeout(timeout);worker.removeEventListener('statechange',check);reject(Error('Не удалось установить обновление'));}};worker.addEventListener('statechange',check);check();});}if(dialog.open||writes){notify('Обновление готово. Закройте форму и повторите проверку.');return;}location.reload();return;}

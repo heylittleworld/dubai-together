@@ -1,0 +1,26 @@
+Dubai Together v7.5 — final polish (patch for v7.4)
+
+1. Extract the archive into D:\Personal\pet_projects\dubai-together, replacing the included files.
+2. In PowerShell, from the project directory, run:
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-map-engine.ps1
+node tests/v7.5-polish.mjs --verify-assets
+node tests/v7.4-fixes.mjs
+
+STOP if the installer or tests return an error. Leaflet 1.9.4 is downloaded from npm on your computer, with official SHA-256 integrity verification. The old MapLibre files can stay in the repository; the new frontend does not use them. The map uses OpenStreetMap tiles and needs internet for new areas.
+
+3. Publish only the frontend/local development patch:
+
+git add app.js styles.css map.js sw.js public/app.mjs public/styles.css public/map.mjs public/sw.js server.mjs prepare-cloud.mjs install-map-engine.ps1 tests/v7.2-map.mjs tests/v7.4-fixes.mjs tests/v7.5-polish.mjs tests/v7.5-layout.py INSTALL-v7.5.txt vendor/leaflet.js vendor/leaflet.css vendor/LEAFLET-LICENSE.txt vendor/images public/vendor/leaflet.js public/vendor/leaflet.css public/vendor/LEAFLET-LICENSE.txt public/vendor/images
+git diff --cached --stat
+git commit -m "v7.5 Final polish and Leaflet map"
+git push origin main
+
+Yandex Cloud Functions, Supabase, Lockbox, session storage, and existing trip records do not need to be changed. Do NOT delete the installed PWA or clear browser data. Wait for successful GitHub Pages deployment, then Profile > Check updates and confirm that the version is v7.5 (service worker cache v21). Check in a private Safari tab if needed.
+
+4. Test: Dashboard contains no currency switch, converter, or personal-limit settings. Expenses contains one compact currency switch, a consistent settlement block, rounded history cards, the limits section, and currency settings with a collapsible converter. Trip settings in Profile do not reset budget/rates. Plans have rounded cards and no price label on hotel events. Map should show the hotel and collection places, filter without a camera reset, and allow zoom, location selection, and retry. Existing source amounts and historical exchange rates remain unchanged.
+
+Tests performed: all nine Node test files passed (including mock Leaflet marker/camera lifecycle and local HTTP authorization). Chromium fixture layout test passed at 320, 375, 390, 430 CSS pixels with mock trip data: same panel widths, 14px gaps, 23px card radii, 42x28px currency switches and no horizontal overflow. Actual npm download, real Leaflet tiles and iPhone Safari/PWA could not be tested here; the installer and the --verify-assets check are intended to catch asset delivery issues before publication. Source of the exact MapLibre initialization failure on the user's iPhone is not confirmed. Leaflet does not require WebGL. The style switch is replaced with reload; no rotation. Existing unreadable attached images are not recovered by this patch; a failed inline timeline preview is hidden, the source attachment is retained.
+
+Optional layout test on a development computer with Python Playwright and Chromium:
+python tests/v7.5-layout.py
