@@ -8,6 +8,24 @@ const appRoot = new URL('./', import.meta.url);
 const cloud = Boolean(cloudFunctionUrl);
 const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
 const sessionKey = 'dubai-together-session:' + appRoot.pathname;
+// Persist cloud sessions across PWA restarts; migrate an existing tab session.
+let memorySession = '';
+function readSession() {
+  try { const token = localStorage.getItem(sessionKey); if (token) return token; } catch {}
+  try { const token = sessionStorage.getItem(sessionKey); if (token) { storeSession(token); return token; } } catch {}
+  return memorySession;
+}
+function storeSession(token) {
+  memorySession = token;
+  try { localStorage.setItem(sessionKey, token); } catch {}
+  try { sessionStorage.setItem(sessionKey, token); } catch {}
+}
+function clearSession() {
+  memorySession = '';
+  try { localStorage.removeItem(sessionKey); } catch {}
+  try { sessionStorage.removeItem(sessionKey); } catch {}
+}
+
 const maxAttachmentMb = cloud ? 2 : 8;
 const maxImportMb = cloud ? 2 : 7;
 
@@ -99,7 +117,7 @@ async function apiFetch(path, method = 'GET', value) {
   if (cloud) {
     if (url.protocol !== 'https:') throw new Error('В настройках нужен HTTPS-адрес облачной функции.');
     url.searchParams.set('route', path);
-    const token = sessionStorage.getItem(sessionKey);
+    const token = readSession();
     if (token) headers['X-Dubai-Session'] = token;
   }
   let body;
@@ -111,7 +129,7 @@ async function apiFetch(path, method = 'GET', value) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(value);
   }
-  const response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin' });
+  const response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin', cache: 'no-store' });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const messages = { 413: 'Файл превышает лимит сервера.', 504: 'Сервер не успел обработать запрос.' };
@@ -124,7 +142,7 @@ async function apiFetch(path, method = 'GET', value) {
 async function api(path, method, value) {
   const data = await (await apiFetch(path, method, value)).json();
   if (cloud && data.token) {
-    sessionStorage.setItem(sessionKey, data.token);
+    storeSession(data.token);
     delete data.token;
   }
   return data;
@@ -1241,7 +1259,7 @@ async function actions(event) {
     }
     if (action === 'logout') {
       await api('logout', 'POST');
-      if (cloud) sessionStorage.removeItem(sessionKey);
+      if (cloud) clearSession();
       inviteLink = '';
       state = { setup: false };
       history.replaceState(null, '', appRoot.pathname);
@@ -1267,7 +1285,7 @@ async function refresh() {
       render();
     }
   } catch (error) {
-    if (error.status === 401 && state === previous && !writes) { state = { setup: false }; render(); }
+    if (error.status === 401 && state === previous && !writes) { if (cloud) clearSession(); state = { setup: false }; render(); }
   }
 }
 
@@ -1279,6 +1297,7 @@ setInterval(() => { if (state?.trip && ['home','route'].includes(page())) void l
 try {
   if (!local && !cloud) throw new Error('Для этой копии приложения ещё не задан адрес Yandex Cloud Functions.');
   state = await api('session');
+  if (cloud && !state?.trip) clearSession();
   render();
 } catch (error) {
   app.innerHTML = `<section class="panel"><h1>Сервер недоступен</h1><p>${escape(error.message)} <a href="./">Обновить страницу</a></p></section>`;
