@@ -92,6 +92,8 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
   let zoom = view?.zoom || 12;
   let center = view?.center || selection || dubai;
   let gesture;
+  let frame=0;
+  let destroyed=false;
   let anchored = Boolean(view);
   let zoomEvents = 0;
   const visible = new Map();
@@ -197,6 +199,7 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
   function beginGesture(canPick) {
     const start = midpoint();
     gesture = { start, current: start, center: project(center, zoom), zoom, factor: 1, canPick, started:performance.now() };
+    viewport.classList.add('map-moving');
     layer.style.transformOrigin = `${start.x}px ${start.y}px`;
   }
   function updateGesture() {
@@ -207,11 +210,13 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
     const dx = now.x - start.x;
     const dy = now.y - start.y;
     if (Math.hypot(dx, dy) > 6 || start.span) gesture.canPick = false;
-    if (!gesture.canPick) layer.style.transform = `translate(${dx}px, ${dy}px) scale(${gesture.factor})`;
+    if (!gesture.canPick && !frame) frame=requestAnimationFrame(()=>{frame=0;if(!gesture||destroyed)return;const {start,current,factor}=gesture;layer.style.transform=`translate3d(${current.x-start.x}px, ${current.y-start.y}px, 0) scale(${factor})`;});
   }
   function finishGesture(allowPick) {
     const { start, current, factor, center: saved, zoom: from, canPick, started } = gesture;
     gesture = undefined;
+    if(frame){cancelAnimationFrame(frame);frame=0;}
+    viewport.classList.remove('map-moving');
     layer.style.transform = '';
     if (!canPick) {
       zoom = clamp(from + Math.round(Math.log2(factor)), minZoom, maxZoom);
@@ -271,7 +276,7 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
   });
   observer.observe(viewport);
   return {
-    destroy: () => observer.disconnect(),
+    destroy: () => {destroyed=true;observer.disconnect();if(frame)cancelAnimationFrame(frame);},
     setPoint(point) {
       pending = point;
       if (point) { center = point; zoom = 15; }

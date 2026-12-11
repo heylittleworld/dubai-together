@@ -197,7 +197,7 @@ export async function handle(event) {
     const response = await routeRequest(event, headers, method);
     return { ...response, headers: { ...baseHeaders, ...response.headers } };
   } catch (error) {
-    if (!error.status) console.error('Dubai Together request failed:', error.name);
+    if (!error.status || error.status >= 500) console.error('Dubai Together API failure', {route: ['session','trip','assistant','places','attachments','recognize','login','invite','setup','join','logout'].includes(event.queryStringParameters?.route) ? event.queryStringParameters.route : 'other', status: error.status || 500, kind: error.name});
     const response = json({ error: error.status ? error.message : 'Ошибка сервера.' }, error.status || 500);
     return { ...response, headers: { ...baseHeaders, ...response.headers } };
   }

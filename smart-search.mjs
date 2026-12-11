@@ -3,7 +3,7 @@ const clean = (x,n=250) => typeof x === 'string' ? x.slice(0,n) : '';
 const safeUrl = x => {try {const u=new URL(x);return u.protocol==='https:'?u.href:'';}catch{return '';}};
 async function request(url, options={}) {
   const r=await fetch(url,{...options,signal:AbortSignal.timeout(9000),redirect:'error'});
-  if(!r.ok) throw fail(502,'Сервис поиска временно недоступен.');
+  if(!r.ok) throw fail(502,'Сервис поиска временно недоступен (HTTP '+r.status+').');
   return r.json();
 }
 // Explicit, user-triggered search only. Geoapify uses OSM; Wikimedia is a separate open reference source.
@@ -24,14 +24,20 @@ async function commonsPhotos(pages){
 }
 export async function searchPlaces(query, provider='auto') {
   if(typeof query!=='string'||!query.trim()||query.length>200)throw fail(400,'Введите название места до 200 символов.');
+  query=query.trim();
+  const aliases={'дубай молл':'Dubai Mall','дубай-молл':'Dubai Mall','бурдж халифа':'Burj Khalifa','бурдж-халифа':'Burj Khalifa','музей будущего':'Museum of the Future','дубай марина':'Dubai Marina'};
+  query=aliases[query.toLocaleLowerCase('ru')]||query;
   const key=process.env.GEOAPIFY_API_KEY;
   if(key && provider!=='wiki'){
+    try{
     const u=new URL('https://api.geoapify.com/v1/geocode/search');
     for(const [k,v] of Object.entries({text:query,filter:'countrycode:ae',bias:'proximity:55.2708,25.2048',limit:'6',lang:'en',apiKey:key}))u.searchParams.set(k,v);
     const data=await request(u);
-    return {provider:'Geoapify / OpenStreetMap',results:(data.features||[]).slice(0,6).map(f=>{
+    const result={provider:'Geoapify / OpenStreetMap',results:(data.features||[]).slice(0,6).map(f=>{
       const p=f.properties||{};return {title:clean(p.name||p.address_line1||p.formatted),address:clean(p.formatted),location:{lat:p.lat,lng:p.lon},link:'https://www.openstreetmap.org/?mlat='+encodeURIComponent(p.lat)+'&mlon='+encodeURIComponent(p.lon),source:'https://www.openstreetmap.org/copyright',note:'Данные: Geoapify / OpenStreetMap',area:clean(p.district||p.suburb||p.city,80)};
     }).filter(p=>p.title&&Number.isFinite(p.location.lat)&&Number.isFinite(p.location.lng))};
+    if(result.results.length||provider!=='auto')return result;
+    }catch(error){if(provider!=='auto')throw error;console.warn('Geoapify search failed; trying reference search',error.status||error.name);}
   }
   const u=new URL('https://en.wikipedia.org/w/api.php');
   for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:query+' Dubai',gsrlimit:'6',prop:'coordinates|info|description|pageimages',piprop:'name',pilicense:'free',inprop:'url',format:'json',formatversion:'2'}))u.searchParams.set(k,v);

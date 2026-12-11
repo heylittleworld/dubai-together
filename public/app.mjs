@@ -87,6 +87,7 @@ let mapFilter = 'all';
 let mapCamera;
 let placeResults=[];
 let assistantHistory=[];
+let mapPreview=null;
 let assistantBatch=null;
 let assistantRecentPlaces=[];
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -117,6 +118,10 @@ const mapLink = (type, item) => (locationOf(item)||(type==='expenses'&&item.rout
 const rowButton = (item, type, content) => `<button type="button" class="record-row" data-action="record"
   ${actionData(type, item.id)}>${content}<span class="row-arrow">${icon('arrow')}</span></button>`;
 
+function readableError(value){
+  const text=String(value||'');if(!/[РС][\u0400-\u045f\u00a0-\u00bf]/u.test(text))return text;
+  try{const decoder=new TextDecoder('windows-1251'), reverse=new Map();for(let i=0;i<256;i++)reverse.set(decoder.decode(Uint8Array.of(i)),i);const bytes=Uint8Array.from([...text].map(c=>{if(!reverse.has(c))throw Error();return reverse.get(c);}));const fixed=new TextDecoder('utf-8',{fatal:true}).decode(bytes);return fixed;}catch{return text;}
+}
 async function apiFetch(path, method = 'GET', value) {
   const headers = method === 'GET' ? {} : { 'X-Dubai-Request': '1' };
   const url = cloud ? new URL(cloudFunctionUrl) : new URL('/api/' + path, appRoot);
@@ -142,7 +147,7 @@ async function apiFetch(path, method = 'GET', value) {
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const messages = { 413: 'Файл превышает лимит сервера.', 504: 'Сервер не успел обработать запрос.' };
-    throw Object.assign(new Error(data.error || `${messages[response.status] || 'Сервер не смог обработать запрос.'} (HTTP ${response.status})`),
+    throw Object.assign(new Error(`${readableError(data.error) || messages[response.status] || 'Сервер не смог обработать запрос.'} (HTTP ${response.status})`),
       { status: response.status, data });
   }
   return response;
@@ -250,7 +255,7 @@ function mergeTrips(base, mine, remote) {
 }
 function paintSync() {
   let el=document.querySelector('#sync-status');
-  if(!state?.trip || !cloud) { el?.remove(); return; }
+  if(!state?.trip || !cloud || (navigator.onLine && !pendingOffline() && !offlineError && offlineKey)) { el?.remove(); return; }
   if(!el) { el=document.createElement('div'); el.id='sync-status'; el.className='sync-status'; app.before(el); }
   const pending=pendingOffline();
   const label=offlineError || (!navigator.onLine ? (pending?'Офлайн · изменения сохранены':'Офлайн · локальная копия') : syncBusy?'Синхронизация…':pending?'Изменения ожидают отправки':offlineKey?'Синхронизировано':'Только онлайн');
@@ -552,11 +557,9 @@ function expenses(finance) {
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
   const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
     + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'));
-  return header('Расходы', button('Быстрый расход','quick-expense','primary')) + `
+  return header('Расходы') + `
     <div class="sections">
-      <div class="plan-tabs" aria-label="Виды расходов">${views.map(([key, glyph, label]) => `<button class="chip" type="button" data-action="expense-view" data-mode="${key}" aria-pressed="${expenseView === key}">${icon(glyph)}${label}</button>`).join('')}</div>
       ${duplicateNotice}
-      ${expenseView === 'list' ? fullHistory : expenseView === 'categories' ? categoriesList : `
         <section class="panel finance-total"><div class="finance-head"><div><p>Всего потрачено</p><strong>${fils(finance.total)}</strong></div>
           ${limit ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
           ${paidBreakdown(finance)}</section>
@@ -564,8 +567,7 @@ function expenses(finance) {
           ${button('Записать перевод', 'edit', 'primary', actionData('transfers'))}</div>
           ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers')).join('')}</details>` : ''}</section>
         ${categoriesList}
-        ${panel('Последние расходы', history.length ? history.slice(0, 3).map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">Пока нет расходов.</p>',
-          '<button class="link-button" type="button" data-action="expense-view" data-mode="list">Все расходы</button>')}`}
+        ${fullHistory}
     </div>`;
 }
 
@@ -717,7 +719,7 @@ function allMapMarkers(t) {
     if(existing)existing.refs.push(ref);else entries.push({...ref,refs:[ref]});
   }return entries;
 }
-function mapMarkers(){return allMapMarkers(trip()).filter(m=>mapFilter==='all'||m.refs.some(r=>r.section===mapFilter||r.type===mapFilter));}
+function mapMarkers(){const markers=allMapMarkers(trip()).filter(m=>mapFilter==='all'||m.refs.some(r=>r.section===mapFilter||r.type===mapFilter));return mapPreview&&mapFilter==='all'?[...markers,mapPreview]:markers;}
 function mapMarkerByKey(key){return mapMarkers().find(m=>m.key===key||m.refs.some(r=>r.key===key));}
 function mapPage(){
   const filters=[['all','Все'],['bookings','Отель'],['route','Планы'],['wish','Места'],['food','Еда'],['expenses','Расходы']];
@@ -730,6 +732,7 @@ function mapPage(){
 function selectMapMarker(marker, move) {
   if(!marker)return;activePin=marker.key;if(move)mapView?.focus(marker.point);
   const details=document.querySelector('#map-marker');if(!details)return;details.hidden=false;
+  if(marker.preview){const p=marker.preview;details.innerHTML=`<div class="map-detail-head"><h3>${escape(p.title)}</h3>${button('×','map-dismiss','subtle')}</div>${placePhoto(p)}<p class="meta">${escape(p.address||'')}</p>${button('В вишлист','map-preview-save','primary')}${external(maps(p.location.lat+','+p.location.lng),'В навигаторе')}`;return;}
   const item=trip()[marker.section].find(x=>x.id===marker.id);
   details.innerHTML=`<div class="map-detail-head"><div>${iconBadge(marker.type==='food'?'food':marker.section==='bookings'?'bed':marker.section==='expenses'?'wallet':'pin')}<h3>${escape(marker.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${placePhoto(item)}${marker.address?`<p class="meta">${escape(marker.address)}</p>`:''}<div class="actions">${marker.refs.map(r=>button(labels[r.section],'record','subtle',actionData(r.section,r.id))).join('')}${button('Спросить AI','record-assistant','subtle',actionData(marker.section,marker.id))}${button('Расход здесь','map-spend','subtle',`data-id="${escape(marker.key)}"`)}${external(maps(marker.point.lat+','+marker.point.lng),'Открыть в навигаторе')}</div>`;
 }
@@ -977,8 +980,9 @@ function openEditor(type, id, preset = {}) {
 }
 
 function showEditor() {
+  if(edit?.type!=='assistant' && form.dataset.editorType==='assistant')delete form.dataset.editorType;
   dialog.scrollTop = 0;
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) { dialog.showModal(); if(document.activeElement?.id==='close-editor')document.activeElement.blur(); }
   dialog.scrollTop = 0;
 }
 
@@ -1053,22 +1057,51 @@ function openAddMenu(type, date = '') {
 }
 
 function assistantHistoryKey(){return offlineKey?'dubai-assistant:'+offlineKey:'';}
-function loadAssistantHistory(){try{const key=assistantHistoryKey(),rows=key?JSON.parse(localStorage.getItem(key)||'[]'):assistantHistory;return Array.isArray(rows)?rows.filter(x=>['user','assistant'].includes(x?.role)&&typeof x.content==='string').slice(-20):[];}catch{return [];}}
-function storeAssistantHistory(){try{const key=assistantHistoryKey();if(key)localStorage.setItem(key,JSON.stringify(assistantHistory.slice(-20)));}catch{}}
+function loadAssistantHistory(){try{const key=assistantHistoryKey(),rows=key?JSON.parse(localStorage.getItem(key)||'[]'):assistantHistory;return Array.isArray(rows)?rows.filter(x=>['user','assistant'].includes(x?.role)&&typeof x.content==='string').slice(-40):[];}catch{return [];}}
+function storeAssistantHistory(){try{const key=assistantHistoryKey();if(key)localStorage.setItem(key,JSON.stringify(assistantHistory.slice(-40)));}catch{}}
 function enrichAssistantDraft(d){if(!d?.data||d.targetId||!['route','wish'].includes(d.type))return d;const match=assistantRecentPlaces.find(p=>p.title.trim().toLowerCase()===String(d.data.title).trim().toLowerCase());return match?{...d,data:{...d.data,address:match.address||d.data.address,link:match.link,source:match.source,...(validLocation(match.location)?{location:match.location}:{}),...(validPlacePhoto(match.photo)?{photo:match.photo}:{})}}:d;}
+function chatMarkup(value){
+  function inline(line){
+    const pattern=/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"']+)|\*([^*\n]+)\*/g;
+    let out='',cursor=0;
+    for(const match of line.matchAll(pattern)){
+      out+=escape(line.slice(cursor,match.index));cursor=match.index+match[0].length;
+      if(match[1])out+='<strong>'+escape(match[1])+'</strong>';
+      else if(match[2])out+='<code>'+escape(match[2])+'</code>';
+      else if(match[3])out+=external(match[4],match[3])||escape(match[0]);
+      else if(match[5]){const url=match[5].replace(/[.,;:!?]+$/,'');out+=(external(url,url)||escape(url))+escape(match[5].slice(url.length));}
+      else out+='<em>'+escape(match[6])+'</em>';
+    }
+    return out+escape(line.slice(cursor));
+  }
+  const lines=String(value||'').split(/\r?\n/);let out='',list='';
+  const end=()=>{if(list){out+='</'+list+'>';list='';}};
+  for(const line of lines){
+    if(!line.trim())continue;
+    const m=line.match(/^\s*(?:(\d+)\. |[-*] )(.*)$/);
+    if(m){const tag=m[1]?'ol':'ul';if(list!==tag){end();out+='<'+tag+(m[1]&&Number(m[1])!==1?' start="'+Math.min(99999,Number(m[1]))+'"':'')+'>';list=tag;}out+='<li>'+inline(m[2])+'</li>';continue;}
+    end();const heading=line.match(/^#{1,6}\s+(.*)$/);out+=heading?'<h4>'+inline(heading[1])+'</h4>':'<p>'+inline(line)+'</p>';
+  }end();return out;
+}
+function assistantPayload(prompt,context,recentPlaces,history){
+  const request={prompt,mode:'auto',context:{...context,recentPlaces:recentPlaces.slice(0,6).map((p,i)=>({n:i+1,title:String(p.title||'').slice(0,160),address:String(p.address||'').slice(0,160)}))},history:history.slice(-4).map(x=>({role:x.role,content:x.content.slice(0,800)}))};
+  const size=()=>new TextEncoder().encode(JSON.stringify(request)).length;
+  while(size()>11000&&request.history.length)request.history.shift();
+  while(size()>11000&&request.context.recentPlaces.length)request.context.recentPlaces.pop();
+  return request;
+}
+function chatRows(rows){return rows.map(x=>`<div class="chat-${x.role==='user'?'user':'assistant'}">${x.role==='user'?escape(x.content):chatMarkup(x.content)}</div>`).join('');}
+function scrollChat(){const log=form.querySelector('.assistant-log');if(log)requestAnimationFrame(()=>{log.scrollTop=log.scrollHeight;});}
 function openAssistant(type = '', recordId='') {
   assistantHistory=loadAssistantHistory();
   edit = { type: 'assistant', context: {page:page(),day:selectedDay,...(recordId?{recordType:type,recordId}:{})} };
-  const example = type === 'route' ? 'Запланируй 19 декабря в 18:00 прогулку по Marina' : 'Добавь бронь отеля Marina с 18–21 декабря за 640 AED';
   document.querySelector('#editor-title').textContent = 'Помощник';
-  form.innerHTML = `<p class="meta">Помощник знает планы, расходы, брони и места. Изменения сначала открываются для проверки.</p>
+  form.dataset.editorType='assistant';
+  form.innerHTML = `<div class="assistant-toolbar">${button('Очистить историю','assistant-clear-history','subtle')}</div><div class="assistant-log" role="log" aria-live="polite">
     ${assistantBatch?.drafts.length?`<div class="assistant-batch"><strong>Осталось проверить: ${assistantBatch.drafts.length}</strong>${assistantBatch.drafts.map((d,i)=>`<article class="smart-result"><strong>${escape(d.data.title)}</strong><small>${escape(labels[d.type])}</small>${button('Проверить','assistant-batch-review','subtle',`data-id="${i}"`)}</article>`).join('')}${button('Очистить черновики','assistant-batch-clear','subtle')}</div>`:''}
-    <div class="assistant-history">${assistantHistory.slice(-8).map(x=>`<p class="chat-${x.role==='user'?'user':'assistant'}">${escape(x.content)}</p>`).join('')}</div>
-    <label class="field">Сообщение<textarea name="prompt" rows="3" maxlength="1000" required placeholder="${escape(example)}"></textarea></label>
-    ${button('Очистить историю','assistant-clear-history','subtle')}<p class="meta">Выбираю источники автоматически. Внешний поиск может использовать название места и общие сведения о запросе.</p><div id="assistant-answer" class="assistant-answer" role="status" hidden></div>
-    <p class="form-error" role="alert" hidden></p>`
-    + editActions('<button class="btn primary" type="submit">Подготовить</button>');
-  showEditor();
+    <div class="assistant-history">${chatRows(assistantHistory)}</div><div id="assistant-answer" class="assistant-answer" hidden></div><p class="form-error" role="alert" hidden></p></div>
+    <div class="assistant-composer"><textarea name="prompt" rows="2" maxlength="1000" required placeholder="Напиши сообщение…" aria-label="Сообщение"></textarea><button class="btn primary chat-send" type="submit" aria-label="Отправить">↑</button></div>`;
+  showEditor();scrollChat();
 }
 
 async function submitAssistant(event) {
@@ -1077,16 +1110,17 @@ async function submitAssistant(event) {
   const prompt = form.elements.prompt.value.trim();
   if (!prompt) return;
   const submit = form.querySelector('[type=submit]');
+  if(submit.disabled)return;
   const answer = form.querySelector('#assistant-answer');
   const date = trip().settings.start || today();
   submit.disabled = true;
-  submit.textContent = 'Готовим…';
-  answer.hidden = true;
+  submit.textContent = '…';
+  form.querySelector('.assistant-history').innerHTML=chatRows([...assistantHistory,{role:'user',content:prompt}]);
+  answer.textContent='Готовлю ответ…';answer.hidden=false;scrollChat();
   form.querySelector('.form-error').hidden = true;
   try {
     let result;
-    const mode='auto';
-    try { result = await api('assistant', 'POST', { prompt, mode, context:{...edit.context,recentPlaces:assistantRecentPlaces.map((p,i)=>({n:i+1,title:p.title,address:p.address})).slice(0,6)},history:assistantHistory.slice(-4) }); }
+    try { result = await api('assistant', 'POST', assistantPayload(prompt,activeEdit.context,assistantRecentPlaces,assistantHistory)); }
     catch (error) {
       if ((![404,502,503].includes(error.status)&&error.status)||navigator.onLine&&error.status) throw error;
       result = /^(?:добавь|запиши|внеси).*?(?:расход|перевод|оплат|потрат)/i.test(prompt)?{reply:'Без подключения к ИИ запиши финансовую операцию через обычную форму.',mode:'quick'}:/^(?:сколько|какой|какая|кто|покажи|посчитай).*(?:долг|потрат|бюджет|расход|перев)/i.test(prompt) ? {reply:'По сохранённым данным: потрачено '+fils(finances(trip()).total)+'. '+debtText(finances(trip()).debt)+' · '+fils(Math.abs(finances(trip()).debt)),mode:'quick'} : { ...localAssistant(prompt, date), mode: 'quick' };
@@ -1094,24 +1128,24 @@ async function submitAssistant(event) {
     if(edit!==activeEdit||!dialog.open)return;
     if(Array.isArray(result.drafts)&&result.drafts.length)assistantBatch={drafts:[...(assistantBatch?.drafts||[]),...result.drafts.filter(d=>['bookings','route','wish','expenses','transfers'].includes(d.type)&&d.data).map(enrichAssistantDraft)].slice(0,8)};
     edit.draft = ['bookings','route','wish','expenses','transfers'].includes(result.type) && result.data ? enrichAssistantDraft(result) : null;
-    {assistantHistory.push({role:'user',content:prompt},{role:'assistant',content:[String(result.reply||result.data?.title||''),...(result.places||[]).map((p,i)=>`${i+1}. ${p.title} · ${p.address||''}`),...(result.sources||[]).map((x,i)=>`${i+1}. ${x.title} · ${x.url}`)].join('\n').slice(0,1000)});assistantHistory=assistantHistory.slice(-20);storeAssistantHistory();} 
+    {assistantHistory.push({role:'user',content:prompt},{role:'assistant',content:[String(result.reply||result.data?.title||''),...(result.places||[]).map((p,i)=>`${i+1}. ${p.title} · ${p.address||''}`),...(result.sources||[]).map((x,i)=>`${i+1}. ${x.title} · ${x.url}`)].join('\n').slice(0,20000)});assistantHistory=assistantHistory.slice(-40);storeAssistantHistory();} 
     const staleNote=pendingOffline()?'<p class="meta">Есть локальные изменения, которых ещё нет на сервере. Ответ ИИ может их не учитывать.</p>':'';
     const clarification = result.mode === 'quick' ? '<p class="meta">Быстрый режим · черновик по тексту</p>' : '';
     answer.innerHTML = staleNote + clarification + (edit.draft
       ? `<h3>${escape(result.data.title)}</h3><p class="meta">${escape([labels[result.type], day(result.data.date),
         result.data.time, result.data.end ? day(result.data.end) : '', typeof result.data.amount === 'number' ? money(result.data.amount, result.data.currency)
           : typeof result.data.price === 'number' ? money(result.data.price) : ''].filter(Boolean).join(' · '))}</p>
-        ${result.reply ? `<p>${escape(result.reply)}</p>` : ''}
+        ${result.reply ? chatMarkup(result.reply) : ''}
         ${button(edit.draft.targetId?'Проверить изменения':'Проверить и сохранить', 'assistant-review', 'primary')}`
-      : `<p>${escape(result.reply || 'Уточни, какую запись нужно добавить.')}</p>`);
+      : chatMarkup(result.reply || 'Уточни, какую запись нужно добавить.'));
     if(result.places?.length){placeResults=result.places;assistantRecentPlaces=result.places.slice(0,6);answer.innerHTML+='<div class="smart-sources">'+placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong><small>${escape(p.address||p.note||'')}</small>${external(p.link,'Источник')}${button('В вишлист','place-result','subtle',`data-id="${i}"`)}</article>`).join('')+'</div>';}
     if(result.sources?.length) answer.innerHTML += '<div class="smart-sources">'+result.sources.map((x,i)=>`<article class="smart-result">${external(x.url,(i+1)+'. '+x.title)}<small>${escape(x.snippet||'')}</small></article>`).join('')+'</div>';
     if(assistantBatch?.drafts.length)answer.innerHTML+='<div class="assistant-batch"><strong>Черновики · проверяй по одному</strong>'+assistantBatch.drafts.map((d,i)=>`<article class="smart-result"><strong>${escape(d.data.title)}</strong><small>${escape(labels[d.type])}</small>${button('Проверить','assistant-batch-review','subtle',`data-id="${i}"`)}</article>`).join('')+'</div>';
-    form.querySelector('.assistant-history').innerHTML=assistantHistory.slice(-9,-1).map(x=>`<p class="chat-${x.role==='user'?'user':'assistant'}">${escape(x.content)}</p>`).join('');
+    form.querySelector('.assistant-history').innerHTML=chatRows(assistantHistory.slice(0,-1));
     form.elements.prompt.value='';
-    answer.hidden = false;
-  } catch (error) { if(edit===activeEdit&&dialog.open)showError(form, error); }
-  finally { submit.disabled = false; submit.textContent = 'Подготовить'; }
+    answer.hidden = false;scrollChat();
+  } catch (error) { if(edit===activeEdit&&dialog.open){form.querySelector('.assistant-history').innerHTML=chatRows(assistantHistory);answer.hidden=true;showError(form,error);scrollChat();} }
+  finally { submit.disabled = false; submit.textContent = '↑'; }
 }
 
 function openImport(target, original = '', date = '') {
@@ -1332,6 +1366,7 @@ async function saveEditor(event) {
     }
     await changeTrip(next=>{if(!unchanged(key,id,original,type))throw new Error('Запись обновилась. Откройте её заново.');update(next);},newUploads);
     if(draft.batchDraft&&assistantBatch){assistantBatch.drafts=assistantBatch.drafts.filter(d=>d!==draft.batchDraft);if(assistantBatch.drafts.length)openAssistant();else{assistantBatch=null;dialog.close();}}else dialog.close();
+    if(draft.mapPreviewSave){mapPreview=null;activePin='';if(page()==='map')render();}
     notify('Сохранено');
   } catch (error) { showError(form, error); }
   finally { submit.disabled = false; }
@@ -1378,7 +1413,7 @@ form.addEventListener('change', event => {
 form.addEventListener('submit', event => {
   if (edit?.type === 'assistant') return submitAssistant(event);
   if(edit?.type==='global-search'){event.preventDefault();return paintGlobalSearch();}
-  if(edit?.type==='map-search'){event.preventDefault();const q=form.elements.query.value.trim();const matches=allMapMarkers(trip()).filter(m=>[m.title,m.address].join(' ').toLowerCase().includes(q.toLowerCase()));form.querySelector('#map-local-results').innerHTML=matches.map(m=>button(m.title,'map-search-local','subtle',`data-id="${escape(m.key)}"`)).join('');if(!navigator.onLine){form.querySelector('#photo-results').textContent='Офлайн · поиск только по сохранённым точкам';return;}const active=edit,output=form.querySelector('#photo-results'),submit=form.querySelector('[type=submit]');submit.disabled=true;output.textContent='Ищем…';(async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'auto'});if(edit!==active||!dialog.open)return;placeResults=result.results||[];output.innerHTML=placeResults.length?placeResults.map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${button('Сохранить место','place-result','subtle',`data-id="${i}"`)}</article>`).join(''):'<p>Ничего не найдено.</p>';}catch(e){if(edit===active)showError(form,e);}finally{submit.disabled=false;}})();return;}
+  if(edit?.type==='map-search'){event.preventDefault();const q=form.elements.query.value.trim();const matches=allMapMarkers(trip()).filter(m=>[m.title,m.address].join(' ').toLowerCase().includes(q.toLowerCase()));form.querySelector('#map-local-results').innerHTML=matches.map(m=>button(m.title,'map-search-local','subtle',`data-id="${escape(m.key)}"`)).join('');if(!navigator.onLine){form.querySelector('#photo-results').textContent='Офлайн · поиск только по сохранённым точкам';return;}const active=edit,output=form.querySelector('#photo-results'),submit=form.querySelector('[type=submit]');form.querySelector('.form-error').hidden=true;submit.disabled=true;output.textContent='Ищем…';(async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'auto'});if(edit!==active||!dialog.open)return;placeResults=result.results||[];output.innerHTML=placeResults.length?'<p class="meta">'+escape(result.provider||'')+'</p>'+placeResults.map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${validLocation(p.location)?button('На карте','map-result-preview','subtle',`data-id="${i}"`):''}${button('Сохранить место','place-result','subtle',`data-id="${i}"`)}</article>`).join(''):'<p>Ничего не найдено.</p>'+external(maps(q),'Искать в Google Maps');}catch(e){if(edit===active){output.innerHTML=external(maps(q),'Искать в Google Maps');showError(form,e);}}finally{submit.disabled=false;}})();return;}
   if(edit?.type==='record-photo'){
     event.preventDefault();const activeEdit=edit,submit=form.querySelector('[type=submit]'),output=form.querySelector('#photo-results');submit.disabled=true;output.textContent='Ищем…';
     (async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'wiki'});if(edit!==activeEdit||!dialog.open)return;placeResults=(result.results||[]).filter(x=>validPlacePhoto(x.photo));output.innerHTML=placeResults.length?placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong>${button('Использовать фото','choose-record-photo','subtle',`data-id="${i}"`)}</article>`).join(''):'<p>Подходящих фото с проверенной лицензией не найдено.</p>';}catch(error){if(edit===activeEdit)output.textContent=error.message;}finally{submit.disabled=false;}})();return;
@@ -1488,19 +1523,21 @@ async function actions(event) {
     if(action==='global-search') openGlobalSearch();
     if(action==='search-checklist'){dialog.close();location.hash='profile';setTimeout(()=>document.querySelector('#checklist-form')?.scrollIntoView({block:'center'}),80);return;}
     if(action==='map-search') openMapSearch();
+    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();}return;}
+    if(action==='map-preview-save'){if(mapPreview?.preview){openEditor('wish',undefined,mapPreview.preview);edit.mapPreviewSave=true;}return;}
     if(action==='map-locate'){if(!navigator.geolocation)throw new Error('Геолокация недоступна');navigator.geolocation.getCurrentPosition(p=>{if(page()==='map')mapView?.focus({lat:p.coords.latitude,lng:p.coords.longitude},15);},()=>notify('Не удалось получить местоположение'),{timeout:8000,maximumAge:60000});return;}
     if(action==='checklist-toggle'||action==='checklist-delete'){if(action==='checklist-delete'&&!confirm('Удалить задачу?'))return;await changeTrip(next=>{const item=next.settings.checklist?.[id];if(!item)return;next.settings.checklist={...next.settings.checklist,[id]:action==='checklist-delete'?null:{...item,done:!item.done}};});return;}
     if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();}return;}
     if(action==='map-spend'){const m=mapMarkerByKey(id);if(m)openEditor('expenses',undefined,{quick:true,date:today(),title:m.title,location:m.point,category:m.type==='food'?'Еда':'Другое'});}
-    if(action==='map-dismiss'){activePin='';document.querySelector('#map-marker').hidden=true;}
-    if(action==='map-filter-chip'){mapFilter=mode;activePin='';mapCamera=undefined;render();}
+    if(action==='map-dismiss'){activePin='';if(mapPreview){mapPreview=null;render();}else document.querySelector('#map-marker').hidden=true;}
+    if(action==='map-filter-chip'){mapFilter=mode;mapPreview=null;activePin='';render();}
     if (action === 'add-menu') openAddMenu(type || '', date);
     if (action === 'choose-day') {
       selectedDay = date;
       render();
       app.querySelector('[data-action="choose-day"][aria-pressed="true"]')?.focus({ preventScroll: true });
     }
-    if(action==='assistant-clear-history'){if(!confirm('Очистить локальную историю диалога?'))return;assistantHistory=[];assistantRecentPlaces=[];storeAssistantHistory();openAssistant();return;}
+    if(action==='assistant-clear-history'){if(form.querySelector('[type=submit]')?.disabled)return;if(!confirm('Очистить локальную историю диалога?'))return;assistantHistory=[];assistantRecentPlaces=[];storeAssistantHistory();openAssistant();return;}
     if(action==='assistant-batch-clear'){assistantBatch=null;openAssistant();return;}
     if(action==='assistant-batch-review'){const d=assistantBatch?.drafts[Number(id)];if(!d)return;if(d.targetId&&!trip()[d.type]?.some(x=>x.id===d.targetId))throw new Error('Запись уже удалена.');openEditor(d.type,d.targetId,d.targetId?{assistantPatch:d.patch}:d.data);edit.batchDraft=d;return;}
     if (action === 'assistant-review' && edit?.draft) {
@@ -1615,7 +1652,7 @@ async function actions(event) {
       try{if(assistantHistoryKey())localStorage.removeItem(assistantHistoryKey());}catch{}
       offlineDoc=null; offlineKey=''; offlineError='';
       if (cloud) clearSession();
-      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];placeResults=[];
+      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];placeResults=[];mapPreview=null;
       inviteLink = '';
       state = { setup: false };
       history.replaceState(null, '', appRoot.pathname);

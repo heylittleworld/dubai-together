@@ -88,12 +88,12 @@ export async function makeDraft(prompt, date, trip, slot, options={}) {
     if (typeof content !== 'string') throw failure(502, 'ИИ не вернул черновик. Попробуй сформулировать запрос короче.');
     const value=JSON.parse(content);
     if(auto&&Array.isArray(value.drafts)){
-      const checked=value.drafts.slice(0,4).map(v=>validateDraft(v,date,trip));const drafts=checked.filter(d=>d.type&&d.data);const reply=[String(value.reply||'').slice(0,1000),...checked.filter(d=>!d.type&&d.reply).map(d=>d.reply)].filter(Boolean).join('\n').slice(0,1500);
+      const checked=value.drafts.slice(0,4).map(v=>validateDraft(v,date,trip));const drafts=checked.filter(d=>d.type&&d.data);const reply=[String(value.reply||'').slice(0,6000),...checked.filter(d=>!d.type&&d.reply).map(d=>d.reply)].filter(Boolean).join('\n').slice(0,8000);
       if(value.searchTool==='places'||value.searchTool==='web'){
         const query=publicQuery(value.searchQuery,trip);
         if(!query)return {mode:'ai',reply:'Для внешнего поиска нужен публичный запрос без личных данных. Уточни название места или тему.',drafts};
-        const external=await makeDraft(query,date,trip,slot,{mode:value.searchTool});
-        return {...external,drafts,reply:[reply,external.reply].filter(Boolean).join('\n')};
+        try{const external=await makeDraft(query,date,trip,slot,{mode:value.searchTool});
+        return {...external,drafts,reply:[reply,external.reply].filter(Boolean).join('\n')};}catch(error){return {mode:'ai',drafts,reply:'Внешний поиск не завершён: '+String(error.status?error.message:'проверь подключение и повтори запрос.')};}
       }
       return {mode:'ai',reply,drafts};
     }
