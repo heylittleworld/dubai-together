@@ -36,6 +36,7 @@ const iconPaths = {
   shop: 'M5 8h14l2 13H3zm4 0V6a3 3 0 0 1 6 0v2',
   spark: 'M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10z',
   list: 'M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1', pie: 'M12 3v9h9A9 9 0 0 0 12 3zM21 15a9 9 0 1 1-12-12', heart: 'M20 5c-3-3-7-1-8 2-1-3-5-5-8-2-5 5 2 11 8 15 6-4 13-10 8-15z', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2', cloud: 'M6 18a4 4 0 0 1-1-8 7 7 0 0 1 13-1 4.5 4.5 0 0 1 0 9z', rain: 'M6 15a4 4 0 0 1-1-8 7 7 0 0 1 13-1 4.5 4.5 0 0 1 0 9zM8 18l-1 3m6-3-1 3m6-3-1 3', moon: 'M20 15a8.5 8.5 0 0 1-11-11 9 9 0 1 0 11 11z', info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 8v5m0-8h.01',
   plus: 'M12 5v14M5 12h14', check: 'm5 12 4 4 10-10',
   arrow: 'm9 6 6 6-6 6', close: 'm6 6 12 12M18 6 6 18',
 };
@@ -207,6 +208,52 @@ function budget(finance) {
     </div></details>`, '<a href="#profile">Лимиты</a>', 'budget-panel');
 }
 
+// Public weather only: no trip records or personal data leave the app.
+const weatherKey = 'dubai-together-weather-v1';
+const weatherTTL = 30 * 60 * 1000;
+let weatherCache = null, weatherPending = false, weatherAttempt = 0;
+try { weatherCache = JSON.parse(localStorage.getItem(weatherKey) || 'null'); } catch {}
+function weatherGlyph(code, isDay = true) {
+  return code === 0 ? (isDay ? 'sun' : 'moon') : code >= 51 ? 'rain' : 'cloud';
+}
+function weatherData() {
+  return weatherCache && Number.isFinite(weatherCache.savedAt) && Array.isArray(weatherCache.days) ? weatherCache : null;
+}
+function weatherHTML(date = '') {
+  const data = weatherData();
+  if (!data) return date ? '' : `${iconBadge('cloud','yellow')}<span><small>Погода в Дубае</small><strong>Нет данных</strong></span>`;
+  const stale = Date.now() - data.savedAt > weatherTTL;
+  const entry = data.days.find(d => d.date === (date || today()));
+  if (date && !entry) return '';
+  const stamp = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Dubai'}).format(new Date(data.savedAt));
+  const range = entry ? `${Math.round(entry.min)}…${Math.round(entry.max)}°` : 'Нет прогноза';
+  if (date) return `<span class="day-weather" title="${escape('Прогноз Open-Meteo · '+stamp+(stale?' · сохранённый':''))}">${icon(weatherGlyph(entry.code))}${escape(range)}${stale?' · кэш':''}</span>`;
+  return `${iconBadge(weatherGlyph(entry?.code ?? 3),'yellow')}<span><small>Дубай · ${stale?'сохранённый прогноз':'сегодня'}</small><strong>${escape(range)}</strong><small class="weather-stamp">${escape(stamp)} · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></small></span>`;
+}
+function paintWeather() {
+  app.querySelectorAll('[data-weather]').forEach(node => { node.innerHTML = weatherHTML(node.dataset.weather); node.hidden = !!node.dataset.weather && !node.innerHTML; });
+}
+async function loadWeather() {
+  if (!state?.trip || document.hidden || !navigator.onLine || weatherPending || (weatherData() && Date.now()-weatherCache.savedAt<weatherTTL) || Date.now()-weatherAttempt<60000) return;
+  weatherPending=true; weatherAttempt=Date.now();
+  const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),9000);
+  try {
+    const url='https://api.open-meteo.com/v1/forecast?latitude=25.2048&longitude=55.2708&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=Asia%2FDubai&forecast_days=16';
+    const response=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+    if (!response.ok) throw new Error('weather');
+    const {daily:d}=await response.json();
+    const days=d.time.map((date,i)=>({date,min:d.temperature_2m_min[i],max:d.temperature_2m_max[i],code:d.weather_code[i]})).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date)&&Number.isFinite(x.min)&&Number.isFinite(x.max)&&Number.isFinite(x.code));
+    if (!days.length) throw new Error('empty weather');
+    weatherCache={savedAt:Date.now(),days};
+    try { localStorage.setItem(weatherKey,JSON.stringify(weatherCache)); } catch {}
+  } catch {} finally { clearTimeout(timer); weatherPending=false; paintWeather(); }
+}
+function tripWidgets(settings, until, duration, currentDate) {
+  const status=until===null?'Указать даты':until>0?dayCount(until):until===0?'Сегодня':!settings.end||currentDate<=settings.end?'В поездке':'Завершена';
+  const caption=until!==null&&until>0?'До поездки': 'Наша поездка';
+  return `<div class="trip-widgets"><a class="trip-mini countdown-mini" href="#profile">${iconBadge('plane','lilac')}<span><small>${caption}</small><strong>${escape(status)}</strong>${duration?`<small>${escape(duration)} вместе</small>`:''}</span>${icon('arrow')}</a><div class="trip-mini weather-mini" data-weather="">${weatherHTML()}</div></div>`;
+}
+
 function home(finance) {
   const settings = trip().settings;
   const currentDate = today();
@@ -223,8 +270,7 @@ function home(finance) {
     ${settings.start ? `<p class="trip-date">${icon('calendar')}${escape(tripDates())}${duration ? `<span>${duration}</span>` : ''}</p>`
     : '<a href="#profile">Задать даты поездки</a>'}</div>
     <div class="sections">
-      ${until !== null ? `<div class="trip-countdown">${iconBadge('plane')}<div><span>${until > 0 ? 'До поездки' : 'Поездка'}</span>
-        <strong>${until > 0 ? dayCount(until) : until === 0 ? 'Начинается сегодня' : !settings.end || currentDate <= settings.end ? 'В пути' : 'Завершилась'}</strong></div><div class="countdown-destination">${iconBadge('pin', 'peach')}<b>Дубай</b></div></div>` : ''}
+      ${tripWidgets(settings, until, duration, currentDate)}
       <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => `<a href="#${id === 'wish' ? 'route' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="wish"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<span><strong>${title}</strong><small>${caption}</small></span><b>${count}</b>${icon('arrow')}</a>`).join('')}</div>
       ${budget(finance)}
@@ -268,12 +314,12 @@ function expenses(finance) {
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
   const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
   const limit = toFils(trip().settings.budget, 1);
-  const categoriesList = panel('Расходы по категориям', Object.keys(finance.byCategory).length
+  const categoriesList = panel(iconBadge('pie','mint') + 'Расходы по категориям', Object.keys(finance.byCategory).length
     ? Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="category-row tone-${(categoryVisual[category] || categoryVisual.Другое)[1]}">
       ${iconBadge(...(categoryVisual[category] || categoryVisual.Другое))}<div><strong>${escape(category)}</strong>
       <progress value="${amount}" max="${finance.total}" aria-label="${escape(category)}"></progress></div><b>${fils(amount)}</b></div>`).join('')
     : '<p class="empty">Категории появятся после первой оплаты.</p>');
-  const fullHistory = panel('Покупки и оплаты', `<div class="chips">${filters}</div>`
+  const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
     + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'));
   return header('Расходы') + `
     <div class="sections">
@@ -379,7 +425,7 @@ function itinerary() {
       plannedBookings.reduce((sum, booking) => sum + toFils(booking.amount, booking.rate), 0)) : '';
     const entries = dayEntries(date);
     return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel club-day-panel">
-      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span></div>
+      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div><div class="day-head-pills"><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span><span data-weather="${escape(date)}" ${weatherHTML(date)?'':'hidden'}>${weatherHTML(date)}</span></div></div>
       ${entries.length ? `<ol class="club-timeline">${entries.map(timelineItem).join('')}</ol>` : `<div class="club-empty-day">${iconBadge('calendar')}<div><strong>День для новых впечатлений</strong><small>Добавьте первое событие или место из вишлиста.</small></div></div>`}
       ${button('+ Добавить событие', 'add-menu', 'subtle day-add', actionData('route') + ` data-date="${date}"`)}
     </div></section>`;
@@ -453,8 +499,8 @@ function settingsPage() {
       ${local && !cloud ? '<p class="meta">Этот адрес доступен только на текущем компьютере. Для другого телефона используйте опубликованное приложение.</p>' : ''}
     ` : ''}`;
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
-    ${panel('Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
-    ${panel('Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
+    ${panel(iconBadge('calendar','lilac') + 'Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
+    ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
 }
@@ -479,6 +525,7 @@ function render() {
   nav.innerHTML = `<div class="dock-row"><div class="nav-tabs">${tabs.map(([id, glyph, label]) => `<a href="#${id}" ${id === activeTab ? 'aria-current="page"' : ''}>${icon(glyph)}${label}</a>`).join('')}</div>
     <button class="dock-add" type="button" data-action="quick-add" aria-label="Добавить">${icon('plus')}</button></div>`;
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
+  if (currentPage === 'home' || currentPage === 'route') void loadWeather();
   app.querySelectorAll('.paid-track [data-paid]').forEach(segment => { segment.style.flexGrow = segment.dataset.paid; });
   if (currentPage === 'map') {
     const markers = mapMarkers();
@@ -1226,6 +1273,9 @@ async function refresh() {
 
 setInterval(refresh, cloud ? 15_000 : 4000);
 document.addEventListener('visibilitychange', refresh);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void loadWeather(); });
+window.addEventListener('online', () => void loadWeather());
+setInterval(() => { if (state?.trip && ['home','route'].includes(page())) void loadWeather(); }, 60000);
 try {
   if (!local && !cloud) throw new Error('Для этой копии приложения ещё не задан адрес Yandex Cloud Functions.');
   state = await api('session');

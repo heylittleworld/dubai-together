@@ -1057,3 +1057,47 @@ main { padding-top:10px; padding-bottom:calc(112px + var(--safe-bottom)); }
 @media (prefers-reduced-transparency:reduce) {
  .nav,.masthead,.plan-tabs,.assistant-button,.map-control,dialog { background:var(--glass-solid);backdrop-filter:none;-webkit-backdrop-filter:none; }
 }
+
+/* v3 Bubble & Glass: saturated atmosphere behind opaque content; refractive controls. */
+:root { --paper:#e5e2f5; --surface:#fffdfd; --glass-tint:rgba(255,253,255,.48); --glass-solid:#faf7ff; }
+body { background:#e5e2f5; background-image:radial-gradient(ellipse at 2% 12%,#c6c5f3 0%,transparent 55%),radial-gradient(ellipse at 100% 6%,#f6cbdc 0%,transparent 48%),radial-gradient(ellipse at 80% 75%,#c8d8f6 0%,transparent 65%),linear-gradient(145deg,#e1d9f5,#eee1ef 65%,#d9e3f5); background-attachment:fixed; }
+.sections { gap:13px; }
+.panel,.day .club-day-panel,.club-booking { background:#fffdfefb; border:1px solid #fff9; border-radius:25px; box-shadow:0 10px 24px #52427515,0 2px 6px #5242750b,inset 0 1px 0 #fff; }
+.trip-heading.skyline { border-radius:28px; border:1px solid #fff8; box-shadow:0 10px 24px #7f5a9824,inset 0 1px 1px #fff9; min-height:170px; }
+.hero-heart { filter:drop-shadow(0 1px 1px #fff); }
+.trip-widgets { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+.trip-mini { position:relative; min-width:0; display:flex; align-items:center; gap:8px; padding:11px 9px; border-radius:23px; color:var(--ink); text-decoration:none; border:1px solid #fff9; box-shadow:0 6px 15px #59457c16,inset 0 1px 2px #fff,inset 0 -2px 4px #9277bd12; }
+.countdown-mini { background:radial-gradient(ellipse at 13% 0%,#fff,transparent 65%),linear-gradient(145deg,#f6efff,#ded0fa); }
+.weather-mini { background:radial-gradient(ellipse at 15% 0%,#fff,transparent 65%),linear-gradient(145deg,#fff5e0,#f9dfbc); }
+.trip-mini>.icon-badge { width:36px;height:36px;flex:0 0 36px;border-radius:50%; }
+.trip-mini>span:nth-child(2) { min-width:0;display:grid;gap:3px;flex:1; }
+.trip-mini small { font-size:.65rem;line-height:1.2;color:#685779;overflow-wrap:anywhere; }
+.trip-mini strong { font-size:clamp(.95rem,4.2vw,1.35rem);line-height:1.1;letter-spacing:-.03em;overflow-wrap:anywhere; }
+.trip-mini>.ui-icon { width:12px;flex:0 0 12px;color:#8466ad; }
+.weather-mini small { color:#78542c; }
+.trip-mini .weather-stamp { font-size:.55rem; }
+.weather-stamp a { color:inherit; }
+.icon-badge { background:radial-gradient(ellipse at 30% 15%,#ffffffdd,transparent 62%),linear-gradient(150deg,#ffffff30,transparent 58%),var(--tone); box-shadow:inset 0 1px 2px #fffd,inset 0 -2px 4px #4e326512,0 3px 7px #62467c16; border:1px solid #ffffff83; }
+.shortcut { min-height:77px; border-radius:23px; border:1px solid #fff9; background:radial-gradient(ellipse at 12% 0%,#ffffffbc,transparent 68%),linear-gradient(150deg,#ffffff20,transparent 70%),var(--tone);box-shadow:0 6px 14px #55427516,inset 0 1px 2px #fff,inset 0 -2px 5px #785a9c10; }
+.shortcut .icon-badge,.balance-card .icon-badge,.settlement-head .icon-badge { background:radial-gradient(ellipse at 28% 15%,#fff,transparent 68%),linear-gradient(150deg,#fff9,#fff2); }
+.shortcut b { border:1px solid #fff8; box-shadow:inset 0 1px 1px #fff,0 2px 5px #5137740d; }
+.budget-panel,.finance-total { background:radial-gradient(ellipse at 0% 0%,#fff,transparent 70%),radial-gradient(ellipse at 100% 0%,#f5d6e8,transparent 72%),#e9ddfa; }
+.budget-cards>div:not(:first-child) { background:#fff9; border:1px solid #fffa; box-shadow:inset 0 1px 1px #fff; border-radius:17px; }
+.paid-track { height:19px; box-shadow:inset 0 2px 4px #48316b26,0 1px 0 #fff; }
+.paid-track span { background:radial-gradient(ellipse at 40% 0%,#ffffff65,transparent 75%),var(--person-bar); box-shadow:inset 0 1px 1px #fff8,inset 0 -2px 3px #44296a18; }
+.balance-card,.settlement { background:radial-gradient(ellipse at 10% 0%,#fff,transparent 65%),linear-gradient(120deg,#fff1ce,#f8ddbf);border:1px solid #fff9;box-shadow:0 7px 17px #84654218,inset 0 1px 2px #fff; border-radius:23px; }
+.day-tile { border-radius:22px;border:1px solid #fff9;background:linear-gradient(145deg,#fff,#f8f2ff);box-shadow:0 5px 12px #61437e19,inset 0 1px 1px #fff; }
+.day-tile[aria-pressed=true],.dock-add,.brand-icon { background:radial-gradient(ellipse at 27% 7%,#ffffffa8,transparent 48%),radial-gradient(ellipse at 80% 100%,#b5a0ed,transparent 55%),linear-gradient(145deg,#a489df,#6742ab 73%); box-shadow:inset 0 2px 3px #fff9,inset 0 -3px 5px #4c288b30,0 5px 13px #6545a443; border:1px solid #ffffff82; }
+.club-time>span,.club-tag,.day-number,.day-weather { border:1px solid #ffffffc0;box-shadow:inset 0 1px 1px #fff9,0 2px 4px #5a40780c; }
+.day-head-pills { display:grid;justify-items:end;gap:4px; }
+.day-weather { display:inline-flex;align-items:center;gap:4px;padding:4px 7px;border-radius:99px;background:#fff0d6;color:#82521a;font-weight:650;font-size:.66rem;white-space:nowrap; }
+.day-weather .ui-icon { width:13px;height:13px; }
+.club-timeline-row::after { background:radial-gradient(circle at 30% 25%,#fff 0%,var(--tone-ink) 75%);box-shadow:0 0 0 2px #fff,0 2px 4px #63428140; }
+.club-place { border:1px solid #fff9;border-radius:22px; background:radial-gradient(ellipse at 12% 0%,#fff9,transparent 70%),var(--tone);box-shadow:0 4px 12px #60458014,inset 0 1px 1px #fff; }
+.nav,.plan-tabs,.assistant-button { border:1px solid #ffffffb0;box-shadow:0 8px 25px #624a8522,inset 0 1px 2px #fffe,inset 0 -2px 4px #ad94c52b; }
+.nav-tabs a[aria-current=page],.plan-tabs :is([aria-pressed=true],[aria-current]) { background:radial-gradient(ellipse at 25% 0%,#fff,transparent 65%),linear-gradient(145deg,#ffffff8c,#d8c6f5c2);box-shadow:inset 0 1px 2px #fff,0 3px 8px #61458222,inset 0 -1px 2px #8c69b42b; }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+ .nav,.masthead,.plan-tabs,.assistant-button,.map-control { background:linear-gradient(160deg,#ffffff70,#ffffff26),rgba(245,238,255,.36);backdrop-filter:blur(22px) saturate(165%);-webkit-backdrop-filter:blur(22px) saturate(165%); }
+}
+@media (max-width:355px) { .trip-mini { gap:5px;padding:9px 6px; }.trip-mini>.icon-badge {width:29px;height:29px;flex-basis:29px;} .trip-mini>.ui-icon {display:none;} }
+@media (prefers-reduced-transparency:reduce) { .nav,.masthead,.plan-tabs,.assistant-button,.map-control,dialog {background:var(--glass-solid);backdrop-filter:none;-webkit-backdrop-filter:none;} }
