@@ -77,8 +77,12 @@ const reviews = v => v === undefined || (Array.isArray(v) && v.length === 2 && v
   r && ['', 'Стоит того', 'Не стоит', 'Под вопросом'].includes(r.verdict) && Number.isInteger(r.rating)
     && number(r.rating, 0, 5) && str(r.comment, 1000)
 )));
+export function validPlacePhoto(p) {
+  if(!p||typeof p!=='object'||!str(p.url,1200)||!str(p.source,1200)||!str(p.artist,250)||!p.artist||!str(p.license,100)||!str(p.licenseUrl,1200))return false;
+  try {const u=new URL(p.url),source=new URL(p.source);return u.protocol==='https:'&&u.hostname==='upload.wikimedia.org'&&source.protocol==='https:'&&source.hostname==='commons.wikimedia.org'&&/^(?:CC BY(?:-SA)? [1-4]\.[0-9]|CC0|Public domain)/i.test(p.license)&&(!p.licenseUrl? /^Public domain/i.test(p.license):new URL(p.licenseUrl).protocol==='https:');}catch{return false;}
+}
 const record = v => v && id(v.id) && str(v.title) && !!v.title.trim() && date(v.date) && location(v.location)
-  && str(v.note, 2000) && files(v.files);
+  && str(v.note, 2000) && files(v.files) && (v.photo===undefined||validPlacePhoto(v.photo));
 const rows = (items, validate) => Array.isArray(items) && items.length <= 1000
   && new Set(items.map(item => item?.id)).size === items.length
   && items.every(item => record(item) && validate(item));

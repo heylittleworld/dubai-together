@@ -1,4 +1,4 @@
-import { categories, currencies, finances, forecast, toFils } from './model.js';
+import { categories, currencies, finances, forecast, toFils, validTrip, validPlacePhoto } from './model.js';
 import { bookingDraft, isFood, planDraft } from './import.js';
 import { cloudFunctionUrl } from './config.js';
 import { locationFromLink, mountMap, validLocation } from './map.js';
@@ -85,6 +85,8 @@ let pointPicker;
 let activePin = '';
 let mapFilter = 'all';
 let mapCamera;
+let placeResults=[];
+let assistantHistory=[];
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`;
 const fils = value => money(value / 100);
@@ -95,7 +97,9 @@ const pages = new Set([...tabs.map(([id]) => id), 'profile', 'map']);
 const page = () => pages.has(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 const button = (label, action, style = '', data = '') => `<button type="button" class="btn ${style}" data-action="${action}" ${data}>${escape(label)}</button>`;
 const actionData = (type, id = '') => `data-type="${type}" data-id="${id}"`;
-const external = (url, label) => url ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
+const safeHttp = value => { try { return ['http:', 'https:'].includes(new URL(value).protocol) ? value : ''; } catch { return ''; } };
+const external = (url, label) => safeHttp(url) ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
+const placePhoto = item => validPlacePhoto(item?.photo) ? `<figure class="place-photo"><img src="${escape(item.photo.url)}" alt="${escape(item.title||'Место')}" loading="lazy" referrerpolicy="no-referrer" ><figcaption>${escape(item.photo.artist)} · ${external(item.photo.licenseUrl,item.photo.license)||escape(item.photo.license)} · ${external(item.photo.source,'Wikimedia Commons')}</figcaption></figure>` : '';
 const fileLinks = files => files?.length ? `<div class="files">${files.map(file => cloud
   ? `<button type="button" class="file-link" data-action="download" data-id="${escape(file.id)}" data-name="${escape(file.name)}">${escape(file.name)}</button>`
   : `<a href="/api/attachments/${escape(file.id)}">${escape(file.name)}</a>`).join('')}</div>` : '';
@@ -129,7 +133,10 @@ async function apiFetch(path, method = 'GET', value) {
     headers['Content-Type'] = 'application/json';
     body = JSON.stringify(value);
   }
-  const response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin', cache: 'no-store' });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ['session','trip'].includes(path) ? 8000 : 65000);
+  let response;
+  try { response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin', cache: 'no-store', signal:controller.signal }); } finally { clearTimeout(timeout); }
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const messages = { 413: 'Файл превышает лимит сервера.', 504: 'Сервер не успел обработать запрос.' };
@@ -146,6 +153,170 @@ async function api(path, method, value) {
     delete data.token;
   }
   return data;
+}
+
+// Offline First: store a server baseline and the latest local draft atomically.
+const collections = ['expenses','transfers','route','bookings','wish'];
+const canonical = x => Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const equal = (a,b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+let offlineKey = '', offlineDoc = null, offlineDB, offlineError = '', syncBusy = false, syncTask = null;
+let localQueue = Promise.resolve();
+let recovery=null;
+function locked(fn) { const result = localQueue.then(fn); localQueue = result.catch(() => {}); return result; }
+function openOfflineDB() {
+  if (!offlineDB) offlineDB = new Promise((resolve,reject) => {
+    const request = indexedDB.open('dubai-together-offline',1);
+    request.onupgradeneeded = () => request.result.createObjectStore('trips');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  return offlineDB;
+}
+async function offlineStorage(mode, value, key=offlineKey) {
+  const db = await openOfflineDB();
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction('trips', mode === 'get' ? 'readonly' : 'readwrite');
+    const store = tx.objectStore('trips');
+    const req = mode === 'get' ? store.get(key) : mode === 'delete' ? store.delete(key) : store.put(value,key);
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('Локальное хранилище недоступно.'));
+  });
+}
+async function initOffline() {
+  offlineDoc = null; offlineKey = ''; offlineError = '';
+  const token = cloud && readSession();
+  if (!token) return;
+  try {
+    const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
+    offlineKey = appRoot.pathname + ':' + [...new Uint8Array(bytes)].map(x=>x.toString(16).padStart(2,'0')).join('');
+    const cached = await offlineStorage('get');
+    if (cached?.base?.trip && validTrip(cached.local) && validTrip(cached.base.trip)) offlineDoc = cached;
+  } catch { offlineKey = ''; offlineError = 'Локальное хранилище недоступно'; }
+}
+const pendingOffline = () => !!offlineDoc && !equal(offlineDoc.base.trip,offlineDoc.local);
+const referencedFiles = t => new Set(collections.flatMap(k=>t[k].flatMap(r=>r.files.map(f=>f.id))));
+async function persistOffline(doc) {
+  const refs=referencedFiles(doc.local);
+  const cache=(doc.fileCache??offlineDoc?.fileCache??[]).filter(f=>refs.has(f.id));
+  let bytes=0;const kept=cache.slice().reverse().filter(f=>{bytes+=f.blob.size;return bytes<=12*1024*1024;}).reverse();
+  doc={...doc,fileCache:kept,uploads:(doc.uploads??offlineDoc?.uploads??[]).filter(f=>refs.has(f.id))};
+  await offlineStorage('put',doc);
+  offlineDoc = doc;
+}
+function showLocal() { state = { ...offlineDoc.base, trip: structuredClone(offlineDoc.local) }; }
+function mergeTrips(base, mine, remote) {
+  const conflicts = [];
+  function pick(b,l,r,path,deep=false) {
+    if (equal(l,b)) return r;
+    if (equal(r,b) || equal(l,r)) return l;
+    if (deep && b && l && r && [b,l,r].every(x=>typeof x==='object'&&!Array.isArray(x))) {
+      const out = Object.create(null);
+      for (const k of new Set([...Object.keys(b),...Object.keys(l),...Object.keys(r)])) {
+        const v=pick(b[k],l[k],r[k],path+'.'+k,true); if(v!==undefined) out[k]=v;
+      }
+      return out;
+    }
+    if (deep && [b,l,r].every(x=>Array.isArray(x)&&x.length===2) && /\.(reviews|names|personal)$/.test(path)) {
+      return [0,1].map(i=>pick(b[i],l[i],r[i],path+'.'+i,true));
+    }
+    conflicts.push(path); return l;
+  }
+  const result = {...remote,settings:pick(base.settings,mine.settings,remote.settings,'settings',true)};
+  for(const type of collections) {
+    const [b,l,r]=[base,mine,remote].map(t=>new Map(t[type].map(x=>[x.id,x])));
+    result[type]=[];
+    for(const id of new Set([...r.keys(),...l.keys(),...b.keys()])) {
+      const bv=b.get(id),lv=l.get(id),rv=r.get(id);
+      // Financial records are atomic: don't combine an amount from one edit with a rate from another.
+      let value;
+      if(type==='wish' && bv && lv && rv) {
+        const strip=x=>Object.fromEntries(Object.entries(x).filter(([k])=>k!=='reviews'));
+        value=pick(strip(bv),strip(lv),strip(rv),type+': '+(lv.title||id));
+        value={...value,reviews:pick(bv.reviews||[null,null],lv.reviews||[null,null],rv.reviews||[null,null],type+'.reviews',true)};
+      } else value=pick(bv,lv,rv,type+': '+(lv?.title||rv?.title||bv?.title||id));
+      if(value!==undefined) result[type].push(value);
+    }
+  }
+  for(const [type,field] of [['expenses','routeId'],['route','wishId']]) {
+    const ids=result[type].map(x=>x[field]).filter(Boolean);
+    if(new Set(ids).size!==ids.length) conflicts.push(type+': повторная связанная запись');
+  }
+  if(!validTrip(result)) conflicts.push('Проверьте объединённые данные');
+  return {trip:result,conflicts};
+}
+function paintSync() {
+  let el=document.querySelector('#sync-status');
+  if(!state?.trip || !cloud) { el?.remove(); return; }
+  if(!el) { el=document.createElement('div'); el.id='sync-status'; el.className='sync-status'; app.before(el); }
+  const pending=pendingOffline();
+  const label=offlineError || (!navigator.onLine ? (pending?'Офлайн · изменения сохранены':'Офлайн · локальная копия') : syncBusy?'Синхронизация…':pending?'Изменения ожидают отправки':offlineKey?'Синхронизировано':'Только онлайн');
+  el.dataset.status=offlineError?'error':!navigator.onLine||pending?'pending':syncBusy?'busy':'ok';
+  el.innerHTML=`<span class="sync-dot"></span><span>${escape(label)}</span>${pending||offlineError?'<button type="button" data-action="sync-retry">Повторить</button>':''}${pending?'<button type="button" data-action="sync-export">Копия</button>':''}${offlineError.startsWith('Сессия истекла')?'<button type="button" data-action="sync-login">Войти снова</button>':''}${pending&&offlineError.startsWith('Конфликт')?'<button type="button" data-action="sync-server">Версия сервера</button>':''}`;
+}
+function exportOffline() {
+  if(!offlineDoc) return;
+  const blob=new Blob([JSON.stringify({server:offlineDoc.base,local:offlineDoc.local},null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob), a=document.createElement('a'); a.href=url; a.download='DubaiTogether-local-backup.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function flushUploads(key){
+  while(key===offlineKey && offlineDoc?.uploads?.length){
+    const pending=await locked(async()=>offlineDoc?.uploads?.[0]);
+    if(!pending)return;
+    const saved=await api('attachments','POST',new File([pending.blob],pending.name,{type:pending.mime}));
+    await locked(async()=>{
+      if(key!==offlineKey||!offlineDoc)return;
+      const local=structuredClone(offlineDoc.local);
+      for(const type of collections)for(const record of local[type])record.files=record.files.map(f=>f.id===pending.id?saved:f);
+      await persistOffline({base:offlineDoc.base,local,uploads:offlineDoc.uploads.filter(f=>f.id!==pending.id),fileCache:[...(offlineDoc.fileCache||[]),{id:saved.id,blob:pending.blob}]});showLocal();if(!dialog.open&&!document.hidden)render();
+    });
+  }
+}
+function syncOffline() {
+  if(syncTask) return syncTask;
+  if(!offlineKey || !offlineDoc || !navigator.onLine || !state?.trip) return Promise.resolve();
+  const key=offlineKey;
+  syncTask=(async()=>{
+    syncBusy=true; paintSync();
+    try {
+      // GET latest first, then compare-and-swap PUT using the existing server revision.
+      await flushUploads(key);
+      for(let attempt=0;attempt<3;attempt++) {
+        await flushUploads(key);
+        const remote=await api('trip');
+        const snapshot=await locked(async()=>{
+          if(key!==offlineKey||!offlineDoc||!state?.trip) return null;
+          if(remote.slot!==offlineDoc.base.slot) throw new Error('Сменился аккаунт; локальная копия не отправлена.');
+          if(offlineDoc.uploads?.length)return {retry:true};
+          const captured=structuredClone(offlineDoc);
+          const merged=mergeTrips(captured.base.trip,captured.local,remote.trip);
+          if(merged.conflicts.length) throw new Error('Конфликт: '+merged.conflicts.slice(0,2).join(', ')+'. Копия сохранена.');
+          return {captured,merged};
+        });
+        if(!snapshot) return;
+        if(snapshot.retry)continue;
+        let saved=remote;
+        if(!equal(snapshot.merged.trip,remote.trip)) {
+          try { saved=await api('trip','PUT',{rev:remote.rev,trip:snapshot.merged.trip}); }
+          catch(error) { if(error.status===409) continue; throw error; }
+        }
+        await locked(async()=>{
+          if(key!==offlineKey||!offlineDoc||!state?.trip) return;
+          // Edits made while the request was in flight are preserved and remain pending.
+          const latest=mergeTrips(snapshot.captured.local,offlineDoc.local,saved.trip);
+          if(latest.conflicts.length) throw new Error('Конфликт новых изменений. Локальная копия сохранена.');
+          await persistOffline({base:saved,local:latest.trip});
+          const changed=!equal(state.trip,latest.trip)||state.rev!==saved.rev;
+          showLocal(); offlineError='';
+          if(changed&&!dialog.open&&!document.hidden&&!app.querySelector('#place-results:not(:empty)')&&!app.contains(document.activeElement)) render();
+        });
+        if(!pendingOffline()) return;
+      }
+      if(pendingOffline()) offlineError='Изменения ожидают синхронизации';
+    } catch(error) {
+      offlineError=error.status===401?'Сессия истекла · сохраните локальную копию':error.status||String(error.message).startsWith('Конфликт')?error.message:'Нет связи с сервером · локальная копия';
+    } finally {syncBusy=false;paintSync();}
+  })().finally(()=>{syncTask=null;});
+  return syncTask;
 }
 
 function notify(text) {
@@ -428,7 +599,7 @@ function timelineItem(entry) {
     <div class="club-time"><span>${time ? escape(time) : '—'}</span>${endTime ? `<small>${escape(endTime)}</small>` : ''}</div>
     <div class="club-event ${item.done ? 'is-visited' : ''}">
       <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}<span class="club-event-meta">${escape([cost,!booking && item.travel ? 'В дороге ' + item.travel : ''].filter(Boolean).join(' · '))}</span></span>${icon('arrow')}</button>
-      ${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
+      ${placePhoto(item.photo ? item : place)}${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
     </div></li>`;
 }
 
@@ -436,7 +607,7 @@ function placeEntry(item) {
   const reviews = item.reviews || [null,null];
   const placed = trip().route.find(event => event.wishId === item.id);
   const [glyph,tone] = foodItem(item) ? categoryVisual.Еда : ['pin','mint'];
-  return `<article class="club-place tone-${tone}"><button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
+  return `<article class="club-place tone-${tone}">${placePhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
     <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}">${avatar(name,i)}<small>${escape(reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
@@ -454,10 +625,10 @@ function itinerary() {
   const shownPlaces = foodOnly ? trip().wish.filter(foodItem) : trip().wish;
   const places = `<section class="panel places-panel"><div class="section-head"><h2>${foodOnly ? 'Где поесть' : 'Совместный вишлист'}</h2>
     <button class="chip" data-action="food-filter" aria-pressed="${foodOnly}">Только еда</button></div>
-    <details class="place-search"><summary>Поиск на карте</summary><form id="place-search" class="find-place">
+    <details class="place-search" open><summary>Найти новое место</summary><form id="place-search" class="find-place">
       <label class="field">Поиск мест<input type="search" name="query" placeholder="${foodOnly ? 'Недорогие кафе в Deira' : 'Например, Dubai Marina'}" required maxlength="200"></label>
-      <button class="btn subtle" type="submit">Найти на Google Maps</button>
-    </form></details>
+      <label class="field">Источник<select name="provider"><option value="auto">Места и адреса</option><option value="wiki">Достопримечательности и фото</option></select></label><button class="btn primary" type="submit">Найти в приложении</button>
+    </form><div id="place-results" aria-live="polite"></div></details>
     ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : `<div class="club-empty-day">${iconBadge('heart','pink')}<div><strong>Соберите свою коллекцию мест</strong><small>Рестораны, пляжи и всё, что хочется посетить вместе.</small></div></div>${button('Добавить место','add-menu','subtle day-add',actionData('wish'))}`}
   </section>`;
   const dayIndex = dates.length > 7 ? `<label class="field day-select">День поездки
@@ -495,7 +666,7 @@ function bookings() {
       const [glyph,tone] = bookingVisual(item);
       const price = item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется';
       const dateTile = (date,time,label) => `<span class="booking-date-tile"><small>${label}</small><strong>${date ? escape(day(date)) : 'Не указано'}</strong>${time ? `<span>${escape(time)}</span>` : ''}</span>`;
-      return `<article class="club-booking tone-${tone}"><button type="button" class="club-booking-button" data-action="record" ${actionData('bookings',item.id)}>
+      return `<article class="club-booking tone-${tone}">${placePhoto(item)}<button type="button" class="club-booking-button" data-action="record" ${actionData('bookings',item.id)}>
         <span class="booking-cover">${iconBadge(glyph,tone)}<span class="booking-kind">${escape(item.kind)}</span><span class="booking-cover-art">${icon(glyph)}</span><span class="booking-cover-arrow">${icon('arrow')}</span></span>
         <span class="club-booking-content"><strong class="booking-name">${escape(item.title)}</strong>${item.address ? `<small class="booking-address">${icon('pin')}${escape(item.address)}</small>` : ''}
           <span class="booking-dates">${dateTile(item.date,item.time,item.kind==='Отель'?'Заезд':item.kind==='Авиабилет'?'Вылет':'Начало')}${item.end || item.endTime ? dateTile(item.end,item.endTime,item.kind==='Отель'?'Выезд':item.kind==='Авиабилет'?'Прилёт':'Окончание') : ''}</span>
@@ -571,6 +742,7 @@ function render() {
   assistantButton.innerHTML = icon('spark') + '<span>Помощник</span>';
   document.querySelector('#close-editor').innerHTML = icon('close');
   profile.className = state?.trip ? 'person-' + state.slot : '';
+  paintSync();
   if (!state?.trip) return renderAuth();
   const currentPage = page();
   app.dataset.section = currentPage;
@@ -707,6 +879,7 @@ function createFields(type, item) {
     html += locationFields(item, type);
   }
   let details = '';
+  if(validPlacePhoto(item.photo))html+=placePhoto(item)+checkbox('Оставить фотографию','keep-photo',true);
   if (type === 'bookings') details += field('Ссылка на бронь', 'link', item.link, 'url', 'maxlength="1200"');
   if (type === 'wish') details += field('Район', 'area', item.area, 'text', 'maxlength="80"');
   if (type === 'route' || type === 'wish') details += pair(field('Цена проверена', 'checked', item.checked, 'date'),
@@ -746,7 +919,7 @@ function openEditor(type, id, preset = {}) {
   const key = type === 'review' ? 'wish' : type;
   const existing = id ? trip()[key]?.find(item => item.id === id) : undefined;
   if (id && !existing) return notify('Запись уже удалена.');
-  const item = existing || preset;
+  const item = existing ? (preset.assistantPatch ? {...existing,...preset.assistantPatch} : existing) : preset;
   edit = { type, id, item, original: key === 'settings' ? trip().settings : existing, files: new Map(), point: locationOf(item) };
   document.querySelector('#editor-title').textContent = type === 'settings' ? 'Настройки поездки'
     : type === 'review' ? 'Моё мнение · ' + item.title : labels[type];
@@ -798,10 +971,12 @@ function openRecord(type, id) {
   const source = item.source || (isPlace ? research(item.title + ' Dubai official ticket price') : '');
   const placed = isPlace && trip().route.some(event => event.wishId === id);
   const extra = (isPlace && !placed ? button('В маршрут', 'plan-place', 'subtle', actionData(type, id)) : '')
+    + button('Спросить AI','record-assistant','subtle',actionData(type,id))
+    + (['wish','bookings','route'].includes(type)?button('Найти фото','record-photo','subtle',actionData(type,id)):'')
     + (isPlace ? button(item.reviews?.[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData(type, id)) : '')
     + (isRoute && item.price !== 0 && !trip().expenses.some(expense => expense.routeId === id)
       ? button('Записать оплату', 'route-spend', 'subtle', actionData(type, id)) : '');
-  form.innerHTML = `<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>
+  form.innerHTML = `${placePhoto(item)}<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>
     ${note(item)}${fileLinks(item.files)}${reviews ? `<div class="reviews">${reviews}</div>` : ''}
     <div class="actions record-links">${mapLink(type, item)}${extra}${navLink}
     ${item.address ? external(maps(item.address), 'Google Maps') : ''}${external(source, 'Цена и источник')}</div>
@@ -843,13 +1018,13 @@ function openAddMenu(type, date = '') {
   showEditor();
 }
 
-function openAssistant(type = '') {
-  edit = { type: 'assistant' };
+function openAssistant(type = '', recordId='') {
+  edit = { type: 'assistant', context: {page:page(),day:selectedDay,...(recordId?{recordType:type,recordId}:{})} };
   const example = type === 'route' ? 'Запланируй 19 декабря в 18:00 прогулку по Marina' : 'Добавь бронь отеля Marina с 18–21 декабря за 640 AED';
   document.querySelector('#editor-title').textContent = 'Помощник';
-  form.innerHTML = `<p class="meta">Опиши, что добавить в поездку, или спроси, где что находится.</p>
+  form.innerHTML = `<p class="meta">Помощник знает планы, расходы, брони и места. Изменения сначала открываются для проверки.</p>
     <label class="field">Сообщение<textarea name="prompt" rows="3" maxlength="1000" required placeholder="${escape(example)}"></textarea></label>
-    <div id="assistant-answer" class="assistant-answer" role="status" hidden></div>
+    <label class="field">Режим<select name="mode"><option value="trip">Моя поездка</option><option value="places">Найти место</option><option value="web">Интернет (поисковый запрос без личных данных)</option></select></label><div id="assistant-answer" class="assistant-answer" role="status" hidden></div>
     <p class="form-error" role="alert" hidden></p>`
     + editActions('<button class="btn primary" type="submit">Подготовить</button>');
   showEditor();
@@ -857,6 +1032,7 @@ function openAssistant(type = '') {
 
 async function submitAssistant(event) {
   event.preventDefault();
+  const activeEdit=edit;
   const prompt = form.elements.prompt.value.trim();
   if (!prompt) return;
   const submit = form.querySelector('[type=submit]');
@@ -868,22 +1044,28 @@ async function submitAssistant(event) {
   form.querySelector('.form-error').hidden = true;
   try {
     let result;
-    try { result = await api('assistant', 'POST', { prompt }); }
+    const mode=form.elements.mode.value;
+    try { result = await api('assistant', 'POST', { prompt, mode, ...(mode==='trip'?{context:edit.context,history:assistantHistory.slice(-4)}:{}) }); }
     catch (error) {
-      if (![404, 502, 503].includes(error.status)) throw error;
-      result = { ...localAssistant(prompt, date), mode: 'quick' };
+      if (mode!=='trip'||(![404,502,503].includes(error.status)&&error.status)) throw error;
+      result = /^(?:добавь|запиши|внеси).*?(?:расход|перевод|оплат|потрат)/i.test(prompt)?{reply:'Без подключения к ИИ запиши финансовую операцию через обычную форму.',mode:'quick'}:/^(?:сколько|какой|какая|кто|покажи|посчитай).*(?:долг|потрат|бюджет|расход|перев)/i.test(prompt) ? {reply:'По сохранённым данным: потрачено '+fils(finances(trip()).total)+'. '+debtText(finances(trip()).debt)+' · '+fils(Math.abs(finances(trip()).debt)),mode:'quick'} : { ...localAssistant(prompt, date), mode: 'quick' };
     }
-    edit.draft = ['bookings', 'route', 'wish'].includes(result.type) && result.data ? result : null;
+    if(edit!==activeEdit||!dialog.open)return;
+    edit.draft = ['bookings','route','wish','expenses','transfers'].includes(result.type) && result.data ? result : null;
+    if(mode==='trip'){assistantHistory.push({role:'user',content:prompt},{role:'assistant',content:String(result.reply||result.data?.title||'').slice(0,600)});assistantHistory=assistantHistory.slice(-8);} 
+    const staleNote=pendingOffline()?'<p class="meta">Есть локальные изменения, которых ещё нет на сервере. Ответ ИИ может их не учитывать.</p>':'';
     const clarification = result.mode === 'quick' ? '<p class="meta">Быстрый режим · черновик по тексту</p>' : '';
-    answer.innerHTML = clarification + (edit.draft
+    answer.innerHTML = staleNote + clarification + (edit.draft
       ? `<h3>${escape(result.data.title)}</h3><p class="meta">${escape([labels[result.type], day(result.data.date),
         result.data.time, result.data.end ? day(result.data.end) : '', typeof result.data.amount === 'number' ? money(result.data.amount, result.data.currency)
           : typeof result.data.price === 'number' ? money(result.data.price) : ''].filter(Boolean).join(' · '))}</p>
         ${result.reply ? `<p>${escape(result.reply)}</p>` : ''}
-        ${button('Проверить и сохранить', 'assistant-review', 'primary')}`
+        ${button(edit.draft.targetId?'Проверить изменения':'Проверить и сохранить', 'assistant-review', 'primary')}`
       : `<p>${escape(result.reply || 'Уточни, какую запись нужно добавить.')}</p>`);
+    if(result.places?.length){placeResults=result.places;answer.innerHTML+='<div class="smart-sources">'+placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong><small>${escape(p.address||p.note||'')}</small>${external(p.link,'Источник')}${button('В вишлист','place-result','subtle',`data-id="${i}"`)}</article>`).join('')+'</div>';}
+    if(result.sources?.length) answer.innerHTML += '<div class="smart-sources">'+result.sources.map((x,i)=>`<article class="smart-result">${external(x.url,(i+1)+'. '+x.title)}<small>${escape(x.snippet||'')}</small></article>`).join('')+'</div>';
     answer.hidden = false;
-  } catch (error) { showError(form, error); }
+  } catch (error) { if(edit===activeEdit&&dialog.open)showError(form, error); }
   finally { submit.disabled = false; submit.textContent = 'Подготовить'; }
 }
 
@@ -972,11 +1154,20 @@ function showError(container, error) {
   element.hidden = false;
 }
 
-async function changeTrip(update) {
+async function changeTrip(update,newUploads=[]) {
   writes++;
   try {
-    const next = structuredClone(trip());
-    update(next);
+    if (cloud && offlineKey && offlineDoc) {
+      await locked(async()=>{
+        // Re-run the edit on the newest local state if a sync completed during form handling.
+        const draft=structuredClone(trip()); update(draft);
+        if(!validTrip(draft)) throw new Error('Проверьте данные.');
+        await persistOffline({base:offlineDoc.base,local:draft,uploads:[...(offlineDoc.uploads||[]),...newUploads]}); showLocal();
+      });
+      offlineError=''; render(); void syncOffline(); return;
+    }
+    const next=structuredClone(trip()); update(next);
+    if(!validTrip(next)) throw new Error('Проверьте даты, суммы и обязательные поля.');
     state = await api('trip', 'PUT', { rev: state.rev, trip: next });
     render();
   } catch (error) {
@@ -991,9 +1182,9 @@ async function changeTrip(update) {
 function unchanged(key, id, original, type) {
   const latest = key === 'settings' ? trip().settings : trip()[key].find(item => item.id === id);
   if (type === 'review' && latest) {
-    return JSON.stringify(latest.reviews?.[state.slot]) === JSON.stringify(original.reviews?.[state.slot]);
+    return equal(latest.reviews?.[state.slot],original.reviews?.[state.slot]);
   }
-  return JSON.stringify(latest) === JSON.stringify(original);
+  return equal(latest,original);
 }
 
 async function saveEditor(event) {
@@ -1009,7 +1200,7 @@ async function saveEditor(event) {
   const optional = name => text(name) === '' ? null : numeric(name);
   const fields = names => Object.fromEntries(names.map(name => [name, text(name)]));
   try {
-    let update;
+    let update;const newUploads=[];
     if (!unchanged(key, id, original, type)) throw new Error('Эта запись изменилась в другом окне. Откройте её заново.');
     if (type === 'settings') {
       const start = text('start');
@@ -1040,6 +1231,7 @@ async function saveEditor(event) {
       if (type === 'expenses') Object.assign(record, { category: text('category'), routeId: item.routeId || '' });
       if (['route', 'wish', 'bookings'].includes(type)) Object.assign(record, fields(['address', 'link']));
       if (['route', 'wish', 'bookings'].includes(type)) {
+        if(validPlacePhoto(item.photo)&&data.has('keep-photo')) record.photo=item.photo;
         const mapUrl = type === 'bookings' ? text('mapUrl') : text('link');
         const fromLink = locationFromLink(mapUrl);
         const point = draft.point || (draft.pointCleared ? null : fromLink);
@@ -1065,10 +1257,18 @@ async function saveEditor(event) {
       if (inherited.length + selected.length > 6 || selected.some(file => file.size > maxAttachmentMb * 1024 * 1024)) {
         throw new Error(`Можно прикрепить до 6 файлов по ${maxAttachmentMb} МБ.`);
       }
+      if(selected.length && !navigator.onLine && !(cloud&&offlineKey&&offlineDoc)) throw new Error('Локальное хранилище недоступно. Для вложений нужен интернет.');
       for (const [index, file] of selected.entries()) {
         const cacheKey = [index, file.name, file.size, file.lastModified].join('/');
-        if (!draft.files.has(cacheKey)) draft.files.set(cacheKey, await api('attachments', 'POST', file));
-        record.files.push(draft.files.get(cacheKey));
+        if(cloud&&offlineKey&&offlineDoc){
+          const mime=file.type||'';
+          if(!['application/pdf','image/jpeg','image/png','image/webp','image/heic','image/heif'].includes(mime))throw new Error('Выберите PDF, JPG, PNG, WebP или HEIC.');
+          const temp={id:randomId(),name:file.name.slice(0,200)||'Вложение'};
+          newUploads.push({...temp,mime,blob:file});record.files.push(temp);
+        }else{
+          if (!draft.files.has(cacheKey)) draft.files.set(cacheKey, await api('attachments', 'POST', file));
+          record.files.push(draft.files.get(cacheKey));
+        }
       }
       record.files.unshift(...inherited);
       update = next => {
@@ -1081,7 +1281,7 @@ async function saveEditor(event) {
         next[key] = id ? next[key].map(entry => entry.id === id ? record : entry) : [...next[key], record];
       };
     }
-    await changeTrip(update);
+    await changeTrip(next=>{if(!unchanged(key,id,original,type))throw new Error('Запись обновилась. Откройте её заново.');update(next);},newUploads);
     dialog.close();
     notify('Сохранено');
   } catch (error) { showError(form, error); }
@@ -1128,6 +1328,10 @@ form.addEventListener('change', event => {
 });
 form.addEventListener('submit', event => {
   if (edit?.type === 'assistant') return submitAssistant(event);
+  if(edit?.type==='record-photo'){
+    event.preventDefault();const activeEdit=edit,submit=form.querySelector('[type=submit]'),output=form.querySelector('#photo-results');submit.disabled=true;output.textContent='Ищем…';
+    (async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'wiki'});if(edit!==activeEdit||!dialog.open)return;placeResults=(result.results||[]).filter(x=>validPlacePhoto(x.photo));output.innerHTML=placeResults.length?placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong>${button('Использовать фото','choose-record-photo','subtle',`data-id="${i}"`)}</article>`).join(''):'<p>Подходящих фото с проверенной лицензией не найдено.</p>';}catch(error){if(edit===activeEdit)output.textContent=error.message;}finally{submit.disabled=false;}})();return;
+  }
   if (edit?.type === 'import' || edit?.type === 'import-review') return submitImport(event);
   return saveEditor(event);
 });
@@ -1159,7 +1363,13 @@ app.addEventListener('submit', async event => {
   event.preventDefault();
   if (target.id === 'place-search') {
     const query = new FormData(target).get('query').trim();
-    if (query) window.open(maps(query), '_blank', 'noopener,noreferrer');
+    if (!query) return;
+    const output=target.parentElement.querySelector('#place-results'); const submit=target.querySelector('[type=submit]');
+    submit.disabled=true; output.textContent='Ищем…';
+    try {if(safeHttp(query)){output.textContent='';openEditor('wish',undefined,{link:query,location:locationFromLink(query)});return;}
+      const result=await api('places','POST',{query,provider:new FormData(target).get('provider')}); placeResults=result.results||[];
+      output.innerHTML='<p class="meta">'+escape(result.provider)+'</p>'+ (placeResults.length?placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong><small>${escape(p.address||p.note||'')}</small><div class="actions">${external(p.link,'Источник')}${button('В вишлист','place-result','subtle',`data-id="${i}"`)}</div></article>`).join(''):'<p>Ничего не найдено.</p>')+external(maps(query),'Открыть Google Maps');
+    } catch(error){output.innerHTML='<p>'+escape(error.message)+'</p>'+external(maps(query),'Открыть Google Maps');} finally {submit.disabled=false;}
     return;
   }
   if (target.id !== 'auth') return;
@@ -1167,7 +1377,17 @@ app.addEventListener('submit', async event => {
   submit.disabled = true;
   try {
     const fields = Object.fromEntries(new FormData(target));
-    state = await api(target.dataset.mode, 'POST', { ...fields, invite: inviteToken() });
+    const authenticated = await api(target.dataset.mode, 'POST', { ...fields, invite: inviteToken() });
+    if(recovery && authenticated.slot!==recovery.doc.base.slot){storeSession(recovery.token);throw new Error('Войдите под тем же аккаунтом, чтобы восстановить локальные изменения.');}
+    state=authenticated;
+    if(cloud && state?.trip){
+      const old=recovery;await initOffline();
+      if(old){
+        if(!offlineKey){storeSession(old.token);state={setup:false};throw new Error('Не удалось восстановить локальную базу.');}
+        try{await persistOffline(old.doc);}catch(error){storeSession(old.token);offlineKey=old.key;offlineDoc=old.doc;state={setup:false};throw error;}
+        if(old.key!==offlineKey)await offlineStorage('delete',undefined,old.key).catch(()=>{});recovery=null;showLocal();void syncOffline();
+      }else if(offlineKey){try{await persistOffline({base:state,local:state.trip,uploads:[]});}catch{offlineKey='';offlineError='Локальное хранилище недоступно';}}
+    }
     history.replaceState(null, '', '#home');
     render();
   } catch (error) { showError(target, error); }
@@ -1195,7 +1415,20 @@ async function actions(event) {
   try {
     if (action === 'remove-avatar' && ['0','1'].includes(id)) { localStorage.removeItem(avatarKey(Number(id))); render(); return; }
     if (action === 'assistant') openAssistant(type);
+    if (action === 'record-assistant') openAssistant(type,id);
+    if (action === 'place-result') {const found=placeResults[Number(id)];if(found)openEditor('wish',undefined,found);}
     if (action === 'record') openRecord(type, id);
+    if(action==='record-photo'){
+      const item=trip()[type]?.find(r=>r.id===id);if(!item)return;
+      edit={type:'record-photo',recordType:type,recordId:id,original:item};
+      document.querySelector('#editor-title').textContent='Фото места';
+      form.innerHTML=`<p class="meta">Проверь, что изображение относится именно к этому месту. Источник: Wikimedia Commons.</p><label class="field">Название<input name="query" value="${escape(item.title)}" maxlength="200" required></label><div id="photo-results" aria-live="polite"></div><p class="form-error" role="alert" hidden></p>${editActions('<button type="submit" class="btn primary">Найти фото</button>')}`;showEditor();
+    }
+    if(action==='choose-record-photo'){
+      if(edit?.type!=='record-photo')return;const found=placeResults[Number(id)],target=edit;
+      if(!validPlacePhoto(found?.photo)||!confirm('Использовать эту фотографию для записи?'))return;
+      await changeTrip(next=>{const record=next[target.recordType].find(r=>r.id===target.recordId);if(!equal(record,target.original))throw new Error('Запись изменилась. Открой её заново.');record.photo=found.photo;});openRecord(target.recordType,target.recordId);
+    }
     if (action === 'quick-add') openContextAdd();
     if (action === 'add-menu') openAddMenu(type || '', date);
     if (action === 'choose-day') {
@@ -1203,9 +1436,9 @@ async function actions(event) {
       render();
       app.querySelector('[data-action="choose-day"][aria-pressed="true"]')?.focus({ preventScroll: true });
     }
-    if (action === 'assistant-review' && edit.draft) {
-      const { type: draftType, data } = edit.draft;
-      openEditor(draftType, undefined, data);
+    if (action === 'assistant-review' && edit?.draft) {
+      const { type: draftType, data, targetId, patch } = edit.draft;
+      openEditor(draftType, targetId, targetId?{assistantPatch:patch}:data);
     }
     if (action === 'map-clear') {
       edit.point = null;
@@ -1227,7 +1460,8 @@ async function actions(event) {
     if (action === 'map-pin') selectMapMarker(mapMarkers().find(marker => marker.key === id), true);
     if (action === 'download') {
       control.disabled = true;
-      const file = await (await apiFetch('attachments/' + id)).blob();
+      let file=offlineDoc?.uploads?.find(f=>f.id===id)?.blob||offlineDoc?.fileCache?.find(f=>f.id===id)?.blob;
+      if(!file){file=await (await apiFetch('attachments/' + id)).blob();if(offlineDoc&&offlineKey){const blob=file;await locked(async()=>{if(offlineDoc)await persistOffline({...offlineDoc,fileCache:[...(offlineDoc.fileCache||[]).filter(f=>f.id!==id),{id,blob}]});}).catch(()=>{});}}
       const url = URL.createObjectURL(file);
       const link = document.createElement('a');
       link.href = url;
@@ -1258,8 +1492,8 @@ async function actions(event) {
     if (action === 'expense-view') { expenseView = mode; render(); }
     if (action === 'plan-place') {
       const place = trip().wish.find(item => item.id === id);
-      const { title, price, address, link, source, checked, note, files } = place;
-      openEditor('route', undefined, { title, price, address, link, source, checked, note, files,
+      const { title, price, address, link, source, checked, note, files, photo } = place;
+      openEditor('route', undefined, { title, price, address, link, source, checked, note, files, photo,
         location: locationOf(place), food: foodItem(place), wishId: id, date: trip().settings.start || today() });
     }
     if (action === 'route-spend') {
@@ -1295,9 +1529,25 @@ async function actions(event) {
         notify('Ссылка скопирована');
       }
     }
+    if(action==='sync-login'){if(syncTask)await syncTask;recovery={key:offlineKey,doc:offlineDoc,token:readSession()};state={setup:false};if(dialog.open)dialog.close();render();return;}
+    if (action === 'sync-retry') { void syncOffline(); return; }
+    if (action === 'sync-export') { exportOffline(); return; }
+    if (action === 'sync-server') {
+      if(offlineDoc?.uploads?.length) throw new Error('В локальной копии есть неотправленные файлы. Сначала повторите синхронизацию или скачайте вложения.');
+      if(!confirm('Сохранить резервную копию и заменить локальные изменения серверной версией? Несинхронизированные записи останутся только в скачанном JSON.')) return;
+      if(syncTask) await syncTask;
+      const remote=await api('trip');
+      await locked(async()=>{exportOffline(); await persistOffline({base:remote,local:remote.trip,uploads:[]}); showLocal(); offlineError='';});
+      render(); return;
+    }
     if (action === 'logout') {
-      await api('logout', 'POST');
+      if(pendingOffline()) throw new Error('Сначала синхронизируйте изменения или сохраните локальную копию. Выход заблокирован, чтобы не потерять записи.');
+      if(syncTask) await syncTask;
+      try { await api('logout', 'POST'); } catch(error) { if(error.status!==401) throw error; }
+      if(offlineKey) await offlineStorage('delete').catch(()=>{});
+      offlineDoc=null; offlineKey=''; offlineError='';
       if (cloud) clearSession();
+      assistantHistory=[];placeResults=[];
       inviteLink = '';
       state = { setup: false };
       history.replaceState(null, '', appRoot.pathname);
@@ -1314,6 +1564,7 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 
 async function refresh() {
   if (!state?.trip || dialog.open || writes || document.hidden || app.contains(document.activeElement) && document.activeElement.matches('input:not([readonly])')) return;
+  if(cloud && offlineKey && offlineDoc) { void syncOffline(); return; }
   const previous = state;
   try {
     const next = await api('trip');
@@ -1330,13 +1581,19 @@ async function refresh() {
 setInterval(refresh, cloud ? 15_000 : 4000);
 document.addEventListener('visibilitychange', refresh);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void loadWeather(); });
-window.addEventListener('online', () => void loadWeather());
+window.addEventListener('online', () => { paintSync(); void loadWeather(); void syncOffline(); });
+window.addEventListener('offline', paintSync);
 setInterval(() => { if (state?.trip && ['home','route'].includes(page())) void loadWeather(); }, 60000);
 try {
   if (!local && !cloud) throw new Error('Для этой копии приложения ещё не задан адрес Yandex Cloud Functions.');
-  state = await api('session');
-  if (cloud && !state?.trip) clearSession();
-  render();
+  if(cloud) await initOffline();
+  if(offlineDoc) { showLocal(); render(); void syncOffline(); }
+  else {
+    state = await api('session');
+    if (cloud && !state?.trip) clearSession();
+    if(cloud && offlineKey && state?.trip) { try { await persistOffline({base:state,local:state.trip}); } catch { offlineKey=''; offlineError='Локальное хранилище недоступно'; } }
+    render();
+  }
 } catch (error) {
   app.innerHTML = `<section class="panel"><h1>Сервер недоступен</h1><p>${escape(error.message)} <a href="./">Обновить страницу</a></p></section>`;
 }

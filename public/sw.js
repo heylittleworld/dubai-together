@@ -1,7 +1,7 @@
 const scope = self.registration.scope;
 const prefix = 'dubai-together-shell-' + new URL(scope).pathname + '-';
-const CACHE = prefix + 'v14';
-const SHELL = ['./', './styles.css', './app.mjs', './model.mjs', './import.mjs', './config.mjs', './map.mjs', './assistant-input.mjs',
+const CACHE = prefix + 'v15';
+const SHELL = ['./', './index.html', './styles.css', './app.mjs', './model.mjs', './import.mjs', './config.mjs', './map.mjs', './assistant-input.mjs',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './dubai-skyline.webp']
   .map(path => new URL(path, scope).href);
 
@@ -16,6 +16,9 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || !url.href.startsWith(scope) || !SHELL.includes(url.origin + url.pathname)) return;
-  event.respondWith(fetch(event.request).catch(async () =>
-    await caches.match(url.origin + url.pathname) || Response.error()));
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(url.origin + url.pathname);
+    return cached || fetch(event.request);
+  })());
 });

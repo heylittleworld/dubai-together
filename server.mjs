@@ -1,3 +1,4 @@
+import { searchPlaces } from './smart-search.mjs';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { randomBytes, randomUUID, createHash, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -145,7 +146,7 @@ async function auth(req, res, action) {
 async function request(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://upload.wikimedia.org; connect-src 'self' https://api.open-meteo.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const authority = req.headers.host?.toLowerCase() || '';
   if (!localAuthority.test(authority) && authority !== publicHost) {
     throw problem(403, 'Этот адрес не настроен для поездки.');
@@ -177,11 +178,12 @@ async function request(req, res) {
     return send(res, 200, { invite });
   }
   if (path === '/api/trip' && method === 'GET') return send(res, 200, current(user.slot));
+  if (path === '/api/places' && method === 'POST') { const {query,provider}=await json(req,4096); if(typeof query!=='string'||!query.trim()||query.length>200) throw problem(400,'Введите название места.'); return send(res,200,await searchPlaces(query.trim(),provider)); }
   if (path === '/api/assistant' && method === 'POST') {
-    const { prompt } = await json(req, 4096);
+    const { prompt, mode, context, history } = await json(req, 12000);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw problem(400, 'Опиши задачу в 1000 символах или короче.');
     const date = JSON.parse(tripRow().data).settings.start || new Date().toISOString().slice(0, 10);
-    return send(res, 200, await makeDraft(prompt.trim(), date));
+    return send(res, 200, await makeDraft(prompt.trim(), date, JSON.parse(tripRow().data), user.slot, {mode,context,history}));
   }
   if (path === '/api/recognize' && method === 'POST') {
     const mimeType = req.headers['content-type'];

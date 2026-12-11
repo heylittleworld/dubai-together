@@ -1,3 +1,4 @@
+import { searchPlaces } from '../smart-search.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { initialTrip, validTrip, fileIds, foreignReviewChanged } from '../public/model.mjs';
 import { recognizeImage } from '../vision.mjs';
@@ -107,14 +108,15 @@ async function routeRequest(event, headers, method) {
     ? expose(state, active.slot) : { setup: state.accounts.length === 0, setupCodeRequired: true });
   if (!active) throw failure(401, 'Войдите в поездку.');
   if (method === 'GET' && route === 'trip') return json(expose(state, active.slot));
+  if (method === 'POST' && route === 'places') { const {query,provider}=requestJson(event,headers); if(typeof query!=='string'||!query.trim()||query.length>200) throw failure(400,'Введите название места.'); if(!await takeLimit('places:'+active.slot,30,3600)) throw failure(429,'Лимит поиска мест.'); return json(await searchPlaces(query.trim(),provider)); }
   if (method === 'POST' && route === 'assistant') {
-    const { prompt } = requestJson(event, headers);
+    const { prompt, mode, context, history } = requestJson(event, headers, 12000);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw failure(400, 'Опиши задачу в 1000 символах или короче.');
-    if (assistantConfigured() && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
+    if ((assistantConfigured() || ['web','places'].includes(mode)) && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
       throw failure(429, 'Лимит помощника исчерпан. Попробуй позже или открой форму добавления.');
     }
     const date = state.trip.settings.start || new Date().toISOString().slice(0, 10);
-    return json(await makeDraft(prompt.trim(), date));
+    return json(await makeDraft(prompt.trim(), date, state.trip, active.slot, {mode,context,history}));
   }
 
   if (method === 'POST' && route === 'logout') {
