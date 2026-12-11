@@ -35,6 +35,7 @@ const iconPaths = {
   food: 'M4 3v6a3 3 0 0 0 6 0V3M7 3v18m13 0V3c-3 1-5 4-5 9h5',
   shop: 'M5 8h14l2 13H3zm4 0V6a3 3 0 0 1 6 0v2',
   spark: 'M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10z',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1', pie: 'M12 3v9h9A9 9 0 0 0 12 3zM21 15a9 9 0 1 1-12-12', heart: 'M20 5c-3-3-7-1-8 2-1-3-5-5-8-2-5 5 2 11 8 15 6-4 13-10 8-15z', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2',
   plus: 'M12 5v14M5 12h14', check: 'm5 12 4 4 10-10',
   arrow: 'm9 6 6 6-6 6', close: 'm6 6 12 12M18 6 6 18',
 };
@@ -154,10 +155,10 @@ function paidBreakdown(finance) {
   if (finance.total) percentages[1] = 100 - percentages[0];
   return `<div class="paid-breakdown">
     <div class="paid-track" aria-hidden="true">${finance.paid.map((paid, i) => paid > 0
-      ? `<span class="person-${i}" data-paid="${paid}">${percentages[i] >= 13 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
+      ? `<span class="person-${i}" data-paid="${paid}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
     <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
       <span class="person-avatar" aria-hidden="true">${escape(name.trim().charAt(0).toUpperCase())}</span>
-      <span><span class="person-name">${escape(name)}</span><strong>${fils(finance.paid[i])}</strong>
+      <span><span class="person-name">${escape(name)}</span><strong>${fils(finance.paid[i])}</strong><small class="person-percent">${percentages[i]}% от оплат</small>
       ${finance.total ? `<span class="sr-only"> · ${percentages[i]}% от всех оплат</span>` : ''}</span></div>`).join('')}</div>
   </div>`;
 }
@@ -191,8 +192,8 @@ function budget(finance) {
     </div>
     ${paidBreakdown(finance)}
     ${progress}
-    <p class="budget">${limit ? (rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)) : 'Общий лимит можно задать в профиле.'}</p>
-    ${planned.unknown ? `<p class="meta">Пока без цены · ${planned.unknown}. Эти записи ещё не учтены в прогнозе.</p>` : ''}
+    <p class="budget compact-budget-note">${limit ? (rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)) : 'Общий лимит можно задать в профиле.'}</p>
+    ${planned.unknown ? `<p class="budget-unknown">${icon('clock')} Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}
     <details class="budget-details"><summary>Личные лимиты и доли</summary><div class="grid personal-cards">
       ${settings.names.map((name, i) => {
         const cap = toFils(settings.personal?.[i] || 0, 1);
@@ -218,15 +219,15 @@ function home(finance) {
     ['bookings', 'Брони', 'Отель, билеты и другое', 'bed', 'peach', trip().bookings.length],
     ['expenses', 'Расходы', 'Покупки и оплаты', 'wallet', 'pink', trip().expenses.length + trip().bookings.filter(item => item.paid && item.amount > 0).length],
   ];
-  return `<div class="trip-heading skyline"><h1>${escape(settings.name)}</h1>
+  return `<div class="trip-heading skyline"><div class="hero-kicker"><span>OUR TRIP</span><span class="hero-heart">${icon('heart')}</span></div><h1>${escape(settings.name)}</h1>
     ${settings.start ? `<p class="trip-date">${icon('calendar')}${escape(tripDates())}${duration ? `<span>${duration}</span>` : ''}</p>`
     : '<a href="#profile">Задать даты поездки</a>'}</div>
     <div class="sections">
       ${until !== null ? `<div class="trip-countdown">${iconBadge('plane')}<div><span>${until > 0 ? 'До поездки' : 'Поездка'}</span>
         <strong>${until > 0 ? dayCount(until) : until === 0 ? 'Начинается сегодня' : !settings.end || currentDate <= settings.end ? 'В пути' : 'Завершилась'}</strong></div><div class="countdown-destination">${iconBadge('pin', 'peach')}<b>Дубай</b></div></div>` : ''}
-      ${budget(finance)}
       <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => `<a href="#${id === 'wish' ? 'route' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="wish"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<span><strong>${title}</strong><small>${caption}</small></span><b>${count}</b>${icon('arrow')}</a>`).join('')}</div>
+      ${budget(finance)}
       <a class="balance-card" href="#expenses">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong><small>${escape(debtText(finance.debt))}</small></span>
         <b>${fils(Math.abs(finance.debt))}</b>${icon('arrow')}</a>
       ${panel(iconBadge('calendar') + 'Ближайшие планы', next.length ? next.map(item => rowButton(item, 'route',
@@ -247,7 +248,7 @@ function expenseEntry(item, type) {
     <button class="record-row" type="button" data-action="${booking ? 'record' : 'edit'}" ${actionData(type, item.id)}>
       ${transfer ? iconBadge('transfer', 'yellow') : iconBadge(...(categoryVisual[item.category] || categoryVisual.Другое))}
       <span class="record-copy"><strong>${escape(item.title)}${booking ? ' · Бронь' : ''}</strong>
-        <span>${escape(detail)}${entryDate ? ' · ' + day(entryDate) : ''}</span>
+        <span class="ledger-person person-${item.payer}"><i></i>${escape(detail)}${entryDate ? ' · ' + day(entryDate) : ''}</span>
         ${!transfer ? `<span>${escape(names[0])} ${format.format(item.share)}% · ${escape(names[1])} ${format.format(100 - item.share)}%</span>` : ''}
       </span><strong class="record-value">${money(item.amount, item.currency)}${converted}</strong>
       <span class="row-arrow" aria-hidden="true">›</span>
@@ -265,10 +266,10 @@ function expenses(finance) {
   const history = sorted(entries).reverse();
   const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
-  const views = [['overview', 'wallet', 'Обзор'], ['list', 'calendar', 'Список'], ['categories', 'spark', 'Категории']];
+  const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
   const limit = toFils(trip().settings.budget, 1);
   const categoriesList = panel('Расходы по категориям', Object.keys(finance.byCategory).length
-    ? Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="category-row">
+    ? Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="category-row tone-${(categoryVisual[category] || categoryVisual.Другое)[1]}">
       ${iconBadge(...(categoryVisual[category] || categoryVisual.Другое))}<div><strong>${escape(category)}</strong>
       <progress value="${amount}" max="${finance.total}" aria-label="${escape(category)}"></progress></div><b>${fils(amount)}</b></div>`).join('')
     : '<p class="empty">Категории появятся после первой оплаты.</p>');
@@ -304,36 +305,40 @@ function dateList() {
   return dates;
 }
 
-function itineraryEntry(item) {
-  const expenses = trip().expenses.filter(expense => expense.routeId === item.id);
-  const cost = expenses.length ? 'Факт · ' + fils(expenses.reduce((total, expense) => total + toFils(expense.amount, expense.rate), 0)) : totalPrice(item);
-  const place = trip().wish.find(place => place.id === item.wishId);
-  const location = item.address || place?.title;
-  return `<div class="timeline-record ${item.done ? 'is-visited' : ''}">
-    ${rowButton(item, 'route', `${foodItem(item) ? iconBadge('food', 'pink') : iconBadge(location ? 'pin' : 'calendar', location ? 'mint' : 'lilac')}
-      <span class="record-copy"><strong>${escape(item.title)}</strong>${location ? `<span>${escape(location)}</span>` : ''}
-      <span>${[foodItem(item) ? 'Еда' : '', cost, item.travel ? 'В дороге ' + item.travel : '', item.done ? 'Посетили' : ''].filter(Boolean).map(escape).join(' · ')}</span></span>`)}
-    <button class="visit-button" type="button" data-action="done" ${actionData('route', item.id)}
-      aria-pressed="${item.done}" aria-label="${item.done ? 'Вернуть в планы' : 'Отметить как посещённое'}">${item.done ? icon('check') : ''}</button></div>`;
-}
-
 const foodItem = item => item.food ?? isFood(item.title);
 const bookingVisual = item => categoryVisual[bookingCategory[item.kind]] || categoryVisual.Другое;
-
-function timelineItem(item) {
-  return `<li class="timeline-row ${foodItem(item) ? 'timeline-food' : ''}">
-    <div class="timeline-time">${item.time ? `<time datetime="${escape(item.time)}">${escape(item.time)}</time>` : '<span>Без времени</span>'}
-    ${item.endTime ? `<time class="timeline-end" datetime="${escape(item.endTime)}">${escape(item.endTime)}</time>` : ''}</div>
-    ${itineraryEntry(item)}</li>`;
+const routeVisual = item => foodItem(item) ? categoryVisual.Еда : (item.address || item.wishId) ? ['pin', 'mint'] : ['calendar', 'lilac'];
+function dayEntries(date) {
+  const entries = trip().route.filter(item => item.date === date).map(item => ({item, type:'route', time:item.time, endTime:item.endTime, visual:routeVisual(item)}));
+  for (const item of trip().bookings) {
+    if (item.date === date) entries.push({item, type:'bookings', time:item.time, endTime:item.end === date ? item.endTime : '', visual:bookingVisual(item), phase:'start'});
+    if (item.end === date && item.end !== item.date) entries.push({item, type:'bookings', time:item.endTime, visual:bookingVisual(item), phase:'end'});
+  }
+  return entries.sort((a,b) => (a.time || '99:99').localeCompare(b.time || '99:99'));
+}
+function timelineItem(entry) {
+  const {item,type,time,endTime,visual,phase} = entry;
+  const [glyph,tone] = visual;
+  const booking = type === 'bookings';
+  const place = !booking && trip().wish.find(place => place.id === item.wishId);
+  const linked = !booking ? trip().expenses.filter(expense => expense.routeId === item.id) : [];
+  const cost = booking ? (item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется') : linked.length ? 'Факт · ' + fils(linked.reduce((sum,e)=>sum+toFils(e.amount,e.rate),0)) : totalPrice(item);
+  const heading = booking && item.kind === 'Отель' ? (phase === 'end' ? 'Выезд из отеля' : 'Заселение') : booking && item.kind === 'Авиабилет' ? (phase === 'end' ? 'Прилёт' : 'Вылет') : item.title;
+  const secondary = booking ? (heading !== item.title ? item.title : item.address || item.kind) : (item.address || place?.title || '');
+  return `<li class="club-timeline-row tone-${tone}">
+    <div class="club-time"><span>${time ? escape(time) : '—'}</span>${endTime ? `<small>${escape(endTime)}</small>` : ''}</div>
+    <div class="club-event ${item.done ? 'is-visited' : ''}">
+      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}<span class="club-event-meta">${escape([cost,!booking && item.travel ? 'В дороге ' + item.travel : ''].filter(Boolean).join(' · '))}</span></span>${icon('arrow')}</button>
+      ${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
+    </div></li>`;
 }
 
 function placeEntry(item) {
-  const reviews = item.reviews || [null, null];
+  const reviews = item.reviews || [null,null];
   const placed = trip().route.find(event => event.wishId === item.id);
-  const summary = [item.area || (foodItem(item) ? 'Еда' : ''), totalPrice(item), placed ? day(placed.date) : '', reviews.some(Boolean) ? 'Есть оценки' : ''].filter(Boolean);
-  return rowButton(item, 'wish', `${foodItem(item) ? iconBadge('food', 'pink') : iconBadge('pin', 'mint')}
-    <span class="record-copy"><strong>${escape(item.title)}</strong><span>${escape(summary.join(' · '))}</span>
-    ${item.area && item.address ? `<span>${escape(item.address)}</span>` : ''}</span>`);
+  const [glyph,tone] = foodItem(item) ? categoryVisual.Еда : ['pin','mint'];
+  return `<article class="club-place tone-${tone}"><button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
+    <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}"><span class="person-avatar">${escape(name.trim().charAt(0).toUpperCase())}</span><small>${escape(reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
 function planNavigation(current) {
@@ -345,7 +350,7 @@ function planNavigation(current) {
 }
 
 function itinerary() {
-  const dates = [...new Set([...dateList(), ...trip().route.map(item => item.date)])].sort();
+  const dates = [...new Set([...dateList(), ...trip().route.map(item => item.date), ...trip().bookings.flatMap(item => [item.date,item.end]).filter(Boolean)])].sort();
   if (!dates.includes(selectedDay)) selectedDay = dates.includes(today()) ? today() : dates[0] || '';
   const shownPlaces = foodOnly ? trip().wish.filter(foodItem) : trip().wish;
   const places = `<section class="panel places-panel"><div class="section-head"><h2>${foodOnly ? 'Где поесть' : 'Совместный вишлист'}</h2>
@@ -354,13 +359,13 @@ function itinerary() {
       <label class="field">Поиск мест<input type="search" name="query" placeholder="${foodOnly ? 'Недорогие кафе в Deira' : 'Например, Dubai Marina'}" required maxlength="200"></label>
       <button class="btn subtle" type="submit">Найти на Google Maps</button>
     </form></details>
-    ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : '<p class="empty">Сохраняйте сюда места, которые хотите обсудить.</p>'}
+    ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : `<div class="club-empty-day">${iconBadge('heart','pink')}<div><strong>Соберите свою коллекцию мест</strong><small>Рестораны, пляжи и всё, что хочется посетить вместе.</small></div></div>${button('Добавить место','add-menu','subtle day-add',actionData('wish'))}`}
   </section>`;
   const dayIndex = dates.length > 7 ? `<label class="field day-select">День поездки
     <select id="plan-day">${dates.map(date => `<option value="${date}" ${date === selectedDay ? 'selected' : ''}>${day(date)}</option>`).join('')}</select></label>`
     : dates.length ? `<div class="trip-days" aria-label="Дни поездки">${dates.map(date =>
       `<button class="day-tile" type="button" data-action="choose-day" data-date="${date}" aria-pressed="${date === selectedDay}">
-      <strong>${Number(date.slice(8))}</strong><span>${day(date).split(',')[0]}</span></button>`).join('')}</div>` : '';
+      <span>${day(date).split(',')[0]}</span><strong>${Number(date.slice(8))}</strong><span class="day-dots" aria-label="${dayEntries(date).length} записей">${dayEntries(date).slice(0,4).map(entry => `<i class="tone-${entry.visual[1]}"></i>`).join('') || '<i class="no-event"></i>'}</span></button>`).join('')}</div>` : '';
   const timeline = selectedDay ? (() => {
     const date = selectedDay;
     const events = sorted(trip().route.filter(item => item.date === date));
@@ -372,15 +377,12 @@ function itinerary() {
     const plannedBookings = trip().bookings.filter(booking => !booking.paid && booking.date === date && (booking.amount || booking.free));
     const plan = known.length || plannedBookings.length ? 'Планы дня · ' + fils(known.reduce((sum, item) => sum + toFils(item.price, 1), 0) +
       plannedBookings.reduce((sum, booking) => sum + toFils(booking.amount, booking.rate), 0)) : '';
-    const bookingsToday = sorted(trip().bookings.filter(item => item.date === date || item.end === date));
-    return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel">
-      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div></div>
-      ${events.length ? `<ol class="timeline">${events.map(timelineItem).join('')}</ol>` : '<p class="empty">День пока свободен.</p>'}
+    const entries = dayEntries(date);
+    return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel club-day-panel">
+      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span></div>
+      ${entries.length ? `<ol class="club-timeline">${entries.map(timelineItem).join('')}</ol>` : `<div class="club-empty-day">${iconBadge('calendar')}<div><strong>День для новых впечатлений</strong><small>Добавьте первое событие или место из вишлиста.</small></div></div>`}
       ${button('+ Добавить событие', 'add-menu', 'subtle day-add', actionData('route') + ` data-date="${date}"`)}
-    </div></section>
-    ${bookingsToday.length ? panel(iconBadge('bed', 'peach') + 'Бронирования на день', bookingsToday.map(item =>
-      rowButton(item, 'bookings', `${iconBadge(...bookingVisual(item))}<span class="record-copy"><strong>${escape(item.title)}</strong>
-        <span>${escape([item.kind, item.date === date ? item.time : item.endTime].filter(Boolean).join(' · '))}</span></span>`)).join('')) : ''}`;
+    </div></section>`;
   })() : '<p class="panel">Добавь событие с датой или укажи даты поездки в профиле.</p>';
   const datesLabel = tripDates();
   return `<div class="section-head plans-heading"><h1>${section === 'wish' ? 'Места' : 'Планы'}</h1>
@@ -391,19 +393,16 @@ function itinerary() {
 function bookings() {
   return header('Брони', button('Из фото', 'import', 'subtle', actionData('bookings'))) +
     `<div class="sections">${trip().bookings.length ? sorted(trip().bookings).map(item => {
-      const [glyph, tone] = bookingVisual(item);
-      const when = [item.date ? [day(item.date), item.time].filter(Boolean).join(' · ') : '',
-        item.end ? [day(item.end), item.endTime].filter(Boolean).join(' · ') : item.endTime].filter(Boolean).join(' — ');
-      const price = item.free ? 'Бесплатно' : item.amount ? money(item.amount, item.currency) : 'Цена уточняется';
-      return `<article class="panel booking-card tone-${tone}">
-        ${rowButton(item, 'bookings', `${iconBadge(glyph, tone)}<span class="record-copy"><small>${escape(item.kind)}</small>
-          <strong>${escape(item.title)}</strong>${when ? `<span>${escape(when)}</span>` : ''}
-          ${item.address ? `<span>${escape(item.address)}</span>` : ''}
-          <span class="booking-meta"><b>${price}</b>${item.paid ? '<span class="status-pill tone-mint">Оплачено</span>' :
-            item.amount ? '<span class="status-pill tone-yellow">К оплате</span>' : ''}</span></span>`)}</article>`;
-    }).join('') : `<section class="panel empty-card">${iconBadge('bed', 'peach')}<h2>Пока без бронирований</h2>
-      <p class="empty">Здесь будут отель, рейсы и другие брони.</p>
-      ${button('Добавить бронь', 'add-menu', 'subtle', actionData('bookings'))}</section>`}</div>`;
+      const [glyph,tone] = bookingVisual(item);
+      const price = item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется';
+      const dateTile = (date,time,label) => `<span class="booking-date-tile"><small>${label}</small><strong>${date ? escape(day(date)) : 'Не указано'}</strong>${time ? `<span>${escape(time)}</span>` : ''}</span>`;
+      return `<article class="club-booking tone-${tone}"><button type="button" class="club-booking-button" data-action="record" ${actionData('bookings',item.id)}>
+        <span class="booking-cover">${iconBadge(glyph,tone)}<span class="booking-kind">${escape(item.kind)}</span><span class="booking-cover-art">${icon(glyph)}</span><span class="booking-cover-arrow">${icon('arrow')}</span></span>
+        <span class="club-booking-content"><strong class="booking-name">${escape(item.title)}</strong>${item.address ? `<small class="booking-address">${icon('pin')}${escape(item.address)}</small>` : ''}
+          <span class="booking-dates">${dateTile(item.date,item.time,item.kind==='Отель'?'Заезд':item.kind==='Авиабилет'?'Вылет':'Начало')}${item.end || item.endTime ? dateTile(item.end,item.endTime,item.kind==='Отель'?'Выезд':item.kind==='Авиабилет'?'Прилёт':'Окончание') : ''}</span>
+          <span class="booking-ticket-footer"><strong>${price}</strong><span class="club-tag tone-${item.paid?'mint':tone}">${icon(item.paid?'check':'calendar')}${item.paid?'Оплачено':'Бронь'}</span></span>
+        </span></button></article>`;
+    }).join('') : `<section class="panel empty-card">${iconBadge('bed','peach')}<h2>Пока без бронирований</h2><p class="empty">Здесь будут отель, рейсы и другие брони.</p>${button('Добавить бронь','add-menu','subtle',actionData('bookings'))}</section>`}</div>`;
 }
 
 function mapMarkers() {
@@ -551,12 +550,11 @@ function paymentFields(type, item) {
   const amount = pair(field('Сумма', 'amount', item.amount, 'number', booking ? maxMoney : 'required min="0.01" max="1000000" step="0.01"'),
     select('Валюта', 'currency', item.currency || 'AED', currencies));
   const rate = field('Курс к AED', 'rate', item.rate, 'number', 'min="0.000001" max="1000" step="any"');
-  const payer = select(transfer ? 'Кто перевела' : 'Кто заплатила', 'payer', item.payer ?? state.slot, names.map((name, i) => [i, name]));
-  const split = transfer ? '' : field(`Доля «${names[0]}», %`, 'share', item.share ?? 50, 'number', 'required min="0" max="100" step="0.01"');
+  const payer = `<fieldset class="payer-picker"><legend>${transfer ? 'Кто перевела' : 'Кто заплатила'}</legend><div class="payer-options">${names.map((name,i)=>`<label class="person-${i}"><input type="radio" name="payer" value="${i}" ${(item.payer ?? state.slot) === i ? 'checked' : ''}><span><span class="person-avatar">${escape(name.trim().charAt(0).toUpperCase())}</span><strong>${escape(name)}</strong>${icon('check')}</span></label>`).join('')}</div></fieldset>`;
+  const split = transfer ? '' : `<div class="split-picker"><div class="split-caption"><strong>Распределение</strong><span data-split-label>${format.format(item.share ?? 50)} / ${format.format(100-(item.share ?? 50))}%</span></div><div class="split-bar"><i class="person-0" style="width:${Number(item.share ?? 50)}%"></i><i class="person-1"></i></div><div class="split-options">${[[50,'50 / 50'],[100,names[0]],[0,names[1]]].map(([value,label])=>`<button type="button" class="chip" data-share="${value}" aria-pressed="${(item.share ?? 50)===value}">${escape(label)}</button>`).join('')}</div>${field(`Доля «${names[0]}», %`,'share',item.share ?? 50,'number','required min="0" max="100" step="0.01"')}</div>`;
   const details = booking ? pair(payer, split) + checkbox('Бесплатно', 'free', item.free) + field('Дата оплаты', 'paidDate', item.paidDate, 'date')
     : split;
-  return amount + rate + (booking ? checkbox('Уже оплачено', 'paid', item.paid) : payer)
-    + editorGroup(booking ? 'Детали оплаты' : 'Доля оплаты', details, 'editor-money');
+  return `<div class="money-input">${amount}</div>` + rate + (booking ? checkbox('Уже оплачено', 'paid', item.paid) : payer) + (type === 'expenses' ? details : editorGroup(booking ? 'Детали оплаты' : 'Доля оплаты', details, 'editor-money'));
 }
 
 function expenseCategories(selected) {
@@ -656,6 +654,7 @@ function openEditor(type, id, preset = {}) {
   form.innerHTML = source + createFields(type, item) + `<p class="form-error" role="alert" hidden></p>`
     + editActions('<button class="btn primary" type="submit">Сохранить</button>' +
       (id && type !== 'review' ? button('Удалить', 'delete', 'danger') : ''));
+  form.dataset.editorType = type;
   setRate(false);
   setBookingLabels();
   const picker = form.querySelector('.location-picker');
@@ -997,6 +996,22 @@ function randomId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
+function updateSplit() {
+  const field = form.elements.share;
+  const picker = form.querySelector('.split-picker');
+  if (!field || !picker) return;
+  const value = Math.max(0,Math.min(100,Number(field.value)||0));
+  picker.querySelector('[data-split-label]').textContent = `${format.format(value)} / ${format.format(100-value)}%`;
+  picker.querySelector('.split-bar .person-0').style.width = `${value}%`;
+  picker.querySelectorAll('[data-share]').forEach(button => button.setAttribute('aria-pressed',String(Number(button.dataset.share)===value)));
+}
+form.addEventListener('click', event => {
+  const button = event.target.closest('button[data-share]');
+  if (!button || !form.elements.share) return;
+  form.elements.share.value = button.dataset.share;
+  updateSplit();
+});
+form.addEventListener('input', event => { if (event.target.name === 'share') updateSplit(); });
 form.addEventListener('change', event => {
   if (event.target.name === 'currency') setRate(true);
   if (event.target.name === 'kind') setBookingLabels();
@@ -1035,6 +1050,7 @@ dialog.addEventListener('close', () => {
   if (dialog.open) return;
   pointPicker?.destroy();
   pointPicker = undefined;
+  delete form.dataset.editorType;
 });
 
 app.addEventListener('submit', async event => {
