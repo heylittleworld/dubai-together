@@ -112,7 +112,7 @@ async function routeRequest(event, headers, method) {
   if (method === 'POST' && route === 'assistant') {
     const { prompt, mode, context, history } = requestJson(event, headers, 12000);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw failure(400, 'Опиши задачу в 1000 символах или короче.');
-    if ((assistantConfigured() || ['web','places'].includes(mode)) && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
+    if ((assistantConfigured() || ['web','places','auto'].includes(mode)) && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
       throw failure(429, 'Лимит помощника исчерпан. Попробуй позже или открой форму добавления.');
     }
     const date = state.trip.settings.start || new Date().toISOString().slice(0, 10);

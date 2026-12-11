@@ -75,7 +75,7 @@ const estimate = v => v === null || number(v, 0, 1_000_000);
 const source = v => (v.source === undefined || url(v.source)) && (v.checked === undefined || date(v.checked));
 const reviews = v => v === undefined || (Array.isArray(v) && v.length === 2 && v.every(r => r === null || (
   r && ['', 'Стоит того', 'Не стоит', 'Под вопросом'].includes(r.verdict) && Number.isInteger(r.rating)
-    && number(r.rating, 0, 5) && str(r.comment, 1000)
+    && number(r.rating, 0, 5) && str(r.comment, 1000) && (r.priority===undefined||typeof r.priority==='boolean')
 )));
 export function validPlacePhoto(p) {
   if(!p||typeof p!=='object'||!str(p.url,1200)||!str(p.source,1200)||!str(p.artist,250)||!p.artist||!str(p.license,100)||!str(p.licenseUrl,1200))return false;
@@ -98,7 +98,7 @@ export function foreignReviewChanged(before, after, slot) {
   return after.wish.some(place => {
     const earlier = previous.get(place.id)?.reviews?.[other] || null;
     const current = place.reviews?.[other] || null;
-    return earlier?.verdict !== current?.verdict || earlier?.rating !== current?.rating || earlier?.comment !== current?.comment;
+    return earlier?.verdict !== current?.verdict || earlier?.rating !== current?.rating || earlier?.comment !== current?.comment || Boolean(earlier?.priority)!==Boolean(current?.priority);
   });
 }
 
@@ -108,6 +108,8 @@ export function validTrip(trip) {
     && (!s.start || !s.end || s.start <= s.end) && number(s.budget, 0, 10_000_000)
     && Array.isArray(s.names) && s.names.length === 2 && s.names.every(n => str(n, 45) && !!n.trim())
     && (s.personal === undefined || Array.isArray(s.personal) && s.personal.length === 2 && s.personal.every(n => number(n, 0, 10_000_000)))
+    && (s.avatars===undefined||s.avatars&&typeof s.avatars==='object'&&!Array.isArray(s.avatars)&&Object.entries(s.avatars).every(([k,v])=>['0','1'].includes(k)&&str(v,100000)&&(v===''||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v))))
+    && (s.checklist===undefined||s.checklist&&typeof s.checklist==='object'&&!Array.isArray(s.checklist)&&Object.keys(s.checklist).length<=200&&Object.entries(s.checklist).every(([k,v])=>id(k)&&(v===null||v&&str(v.title,150)&&!!v.title.trim()&&typeof v.done==='boolean')))
     && s.rates?.AED === 1 && ['RUB', 'USD'].every(c => s.rates[c] === 0 || number(s.rates[c], 0.000001, 1000))
     && rows(trip.expenses, v => !!v.date && money(v) && split(v) && (!v.routeId || id(v.routeId)))
     && rows(trip.transfers, v => !!v.date && money(v) && person(v.payer))

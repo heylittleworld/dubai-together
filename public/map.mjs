@@ -5,7 +5,7 @@ const maxZoom = 19;
 const minZoom = 4;
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 const radians = Math.PI / 180;
-const markerColors = { bookings: '#7850a5', route: '#28775b', wish: '#ac5545', food: '#b97324', selected: '#163e33' };
+const markerColors = { bookings: '#7850a5', route: '#28775b', wish: '#ac5545', food: '#b97324', selected: '#163e33', expenses:'#ac527e', transfers:'#9a7633' };
 const element = (tag, className) => Object.assign(document.createElement(tag), { className });
 
 export function validLocation(point) {
@@ -60,7 +60,7 @@ function viewFor(markers, width, height) {
   return { center: unproject((minX + maxX) / 2, (minY + maxY) / 2, 0), zoom: clamp(Math.floor(Math.log2(Math.max(1, scale))), minZoom, 15) };
 }
 
-export function mountMap(root, { markers = [], selection, view, pick, onMarker, onView } = {}) {
+export function mountMap(root, { markers = [], selection, view, pick, onMarker, onView, onPoint } = {}) {
   const viewport = element('div', 'map-viewport');
   viewport.tabIndex = 0;
   viewport.setAttribute('role', 'group');
@@ -125,7 +125,14 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
     }
     for (const [key, node] of visible) if (!currentTiles.has(key)) { node.remove(); visible.delete(key); }
     const currentPins = new Set();
-    for (const marker of viewMarkers()) {
+    const candidates=viewMarkers();
+    let displayed=candidates;
+    if(!pick&&zoom<16){
+      const groups=[];
+      for(const m of candidates){const pt=project(m.point,zoom);const group=groups.find(g=>Math.hypot(g.x-pt.x,g.y-pt.y)<42);if(group)group.items.push(m);else groups.push({x:pt.x,y:pt.y,items:[m]});}
+      displayed=groups.map(g=>g.items.length===1?g.items[0]:{key:'cluster:'+g.items.map(m=>m.key).sort().join('|'),type:'selected',cluster:g.items.length,title:g.items.length+' мест — приблизить',point:unproject(g.items.reduce((a,m)=>a+project(m.point,zoom).x,0)/g.items.length,g.items.reduce((a,m)=>a+project(m.point,zoom).y,0)/g.items.length,zoom)});
+    }
+    for (const marker of displayed) {
       const point = project(marker.point, zoom);
       const world = tileSize * n;
       const x = width / 2 + ((point.x - centerAt.x + world * 1.5) % world - world / 2);
@@ -138,8 +145,11 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
         button.type = 'button';
         button.setAttribute('aria-label', marker.title);
         button.title = marker.title;
+        const paths={bookings:'M3 19V5m18 14v-7H3m0 4h18M10 8h7a4 4 0 0 1 4 4M6 9h1',route:'M7 3v4m10-4v4M3 10h18M5 5h14v16H5z',wish:'M20 5c-3-3-7-1-8 2-1-3-5-5-8-2-5 5 2 11 8 15 6-4 13-10 8-15z',food:'M4 3v6a3 3 0 0 0 6 0V3M7 3v18m13 0V3c-3 1-5 4-5 9h5',expenses:'M3 6h18v13H3zm0 2h17m0 4h-5v4h5',transfers:'M3 8h17m-4-4 4 4-4 4m5 4H4m4-4-4 4 4 4',selected:'M5 12l4 4 10-10'};
+        button.innerHTML=`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[marker.type]||paths.wish}"/></svg>`;
         button.style.setProperty('--pin', markerColors[marker.type]);
-        if (marker.key === 'selected') button.disabled = true;
+        if(marker.cluster){button.classList.add('map-cluster');button.textContent=String(marker.cluster);button.addEventListener('click',()=>{center=marker.point;zoom=Math.min(maxZoom,zoom+2);draw();});}
+        else if (marker.key === 'selected') button.disabled = true;
         else button.addEventListener('click', () => onMarker?.(marker));
         previous.set(marker.key, button);
         pins.append(button);
@@ -186,7 +196,7 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
   }
   function beginGesture(canPick) {
     const start = midpoint();
-    gesture = { start, current: start, center: project(center, zoom), zoom, factor: 1, canPick };
+    gesture = { start, current: start, center: project(center, zoom), zoom, factor: 1, canPick, started:performance.now() };
     layer.style.transformOrigin = `${start.x}px ${start.y}px`;
   }
   function updateGesture() {
@@ -200,7 +210,7 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
     if (!gesture.canPick) layer.style.transform = `translate(${dx}px, ${dy}px) scale(${gesture.factor})`;
   }
   function finishGesture(allowPick) {
-    const { start, current, factor, center: saved, zoom: from, canPick } = gesture;
+    const { start, current, factor, center: saved, zoom: from, canPick, started } = gesture;
     gesture = undefined;
     layer.style.transform = '';
     if (!canPick) {
@@ -208,9 +218,9 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
       const step = 2 ** (zoom - from);
       center = unproject((saved.x + start.x - width / 2) * step - current.x + width / 2,
         (saved.y + start.y - height / 2) * step - current.y + height / 2, zoom);
-    } else if (allowPick && pick) {
-      pending = unproject(saved.x + current.x - width / 2, saved.y + current.y - height / 2, zoom);
-      pick(pending);
+    } else if (allowPick && (pick||onPoint&&performance.now()-started>550)) {
+      const point=unproject(saved.x + current.x - width / 2, saved.y + current.y - height / 2, zoom);
+      if(pick){pending=point;pick(pending);}else onPoint(point);
     }
     draw();
   }
@@ -239,6 +249,7 @@ export function mountMap(root, { markers = [], selection, view, pick, onMarker, 
   viewport.addEventListener('pointerup', event => release(event, true));
   viewport.addEventListener('pointercancel', event => release(event, false));
   viewport.addEventListener('lostpointercapture', event => release(event, false));
+  viewport.addEventListener('contextmenu', event=>{if(onPoint&&!event.target.closest('button'))event.preventDefault();});
   viewport.addEventListener('wheel', event => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
