@@ -25,7 +25,7 @@ async function commonsPhotos(pages){
 export async function searchPlaces(query, provider='auto') {
   if(typeof query!=='string'||!query.trim()||query.length>200)throw fail(400,'Введите название места до 200 символов.');
   query=query.trim();
-  const aliases={'дубай молл':'Dubai Mall','дубай-молл':'Dubai Mall','бурдж халифа':'Burj Khalifa','бурдж-халифа':'Burj Khalifa','музей будущего':'Museum of the Future','дубай марина':'Dubai Marina'};
+  const aliases={'абу даби':'Abu Dhabi','абу-даби':'Abu Dhabi','дубай молл':'Dubai Mall','дубай-молл':'Dubai Mall','бурдж халифа':'Burj Khalifa','бурдж-халифа':'Burj Khalifa','музей будущего':'Museum of the Future','дубай марина':'Dubai Marina'};
   query=aliases[query.toLocaleLowerCase('ru')]||query;
   const key=process.env.GEOAPIFY_API_KEY;
   if(key && provider!=='wiki'){
@@ -40,7 +40,7 @@ export async function searchPlaces(query, provider='auto') {
     }catch(error){if(provider!=='auto')throw error;console.warn('Geoapify search failed; trying reference search',error.status||error.name);}
   }
   const u=new URL('https://en.wikipedia.org/w/api.php');
-  for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:query+' Dubai',gsrlimit:'6',prop:'coordinates|info|description|pageimages',piprop:'name',pilicense:'free',inprop:'url',format:'json',formatversion:'2'}))u.searchParams.set(k,v);
+  for(const [k,v] of Object.entries({action:'query',generator:'search',gsrsearch:query+( /abu dhabi/i.test(query)?'':' Dubai'),gsrlimit:'6',prop:'coordinates|info|description|pageimages',piprop:'name',pilicense:'free',inprop:'url',format:'json',formatversion:'2'}))u.searchParams.set(k,v);
   const data=await request(u, {headers:wikiHeaders});
   const pages=data.query?.pages||[];const photos=await commonsPhotos(pages);
   return {provider:'Wikipedia / Wikimedia Commons (справочные статьи, не каталог заведений)',results:pages.sort((a,b)=>a.index-b.index).map(p=>({title:clean(p.title),address:'',link:safeUrl(p.fullurl),source:safeUrl(p.fullurl),note:clean(p.description,1000),...(photos.has(String(p.pageimage||'').replace(/_/g,' '))?{photo:photos.get(String(p.pageimage).replace(/_/g,' '))}:{}),...(p.coordinates?.[0]?{location:{lat:p.coordinates[0].lat,lng:p.coordinates[0].lon}}:{})})).filter(p=>p.title&&p.link)};

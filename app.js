@@ -504,10 +504,10 @@ function home(finance) {
     : '<a href="#profile">Задать даты поездки</a>'}</div>
     ${tripWidgets(settings, until, duration, currentDate)}
     <div class="sections home-stack">
-      <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'route' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="wish"' : ''} class="shortcut tone-${tone}">
+      <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'map' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="wish"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<strong>${title}</strong><b>${count}</b></a>`).join('')}</div>
       ${budget(finance)}
-      <div class="home-tools"><button class="btn subtle" data-action="quick-expense">${icon('wallet')} Быстрый расход</button><button class="btn subtle" data-action="global-search">${icon('list')} Поиск</button><a class="btn subtle" href="#profile">${icon('check')} Чек-лист</a></div>
+
       <a class="balance-card" href="#expenses">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong><small>${escape(debtText(finance.debt))}</small></span>
         <b>${fils(Math.abs(finance.debt))}</b>${icon('arrow')}</a>
       ${panel(iconBadge('calendar') + 'Ближайшие планы', next.length ? next.map(item => rowButton(item, 'route',
@@ -621,25 +621,9 @@ function placeEntry(item) {
     <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}">${avatar(name,i)}<small>${escape(reviews[i]?.priority?'Обязательно':reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
-function planNavigation(current) {
-  return `<div class="plan-tabs" aria-label="Виды планов">
-    <button class="chip" data-action="route-section" data-mode="days" aria-pressed="${current === 'days'}">${icon('calendar')}По дням</button>
-    <button class="chip" data-action="route-section" data-mode="wish" aria-pressed="${current === 'wish'}">${icon('pin')}Места</button>
-  </div>`;
-}
-
 function itinerary() {
   const dates = [...new Set([...dateList(), ...trip().route.map(item => item.date), ...trip().bookings.flatMap(item => [item.date,item.end]).filter(Boolean)])].sort();
   if (!dates.includes(selectedDay)) selectedDay = dates.includes(today()) ? today() : dates[0] || '';
-  const shownPlaces = foodOnly ? trip().wish.filter(foodItem) : trip().wish;
-  const places = `<section class="panel places-panel"><div class="section-head"><h2>${foodOnly ? 'Где поесть' : 'Совместный вишлист'}</h2>
-    <button class="chip" data-action="food-filter" aria-pressed="${foodOnly}">Только еда</button></div>
-    <details class="place-search" open><summary>Найти новое место</summary><form id="place-search" class="find-place">
-      <label class="field">Поиск мест<input type="search" name="query" placeholder="${foodOnly ? 'Недорогие кафе в Deira' : 'Например, Dubai Marina'}" required maxlength="200"></label>
-      <input type="hidden" name="provider" value="auto"><button class="btn primary" type="submit">Найти в приложении</button>
-    </form><div id="place-results" aria-live="polite"></div></details>
-    ${shownPlaces.length ? shownPlaces.map(placeEntry).join('') : `<div class="club-empty-day">${iconBadge('heart','pink')}<div><strong>Соберите свою коллекцию мест</strong><small>Рестораны, пляжи и всё, что хочется посетить вместе.</small></div></div>${button('Добавить место','add-menu','subtle day-add',actionData('wish'))}`}
-  </section>`;
   const dayIndex = dates.length > 7 ? `<label class="field day-select">День поездки
     <select id="plan-day">${dates.map(date => `<option value="${date}" ${date === selectedDay ? 'selected' : ''}>${day(date)}</option>`).join('')}</select></label>`
     : dates.length ? `<div class="trip-days" aria-label="Дни поездки">${dates.map(date =>
@@ -664,9 +648,9 @@ function itinerary() {
     </div></section>`;
   })() : '<p class="panel">Добавь событие с датой или укажи даты поездки в профиле.</p>';
   const datesLabel = tripDates();
-  return `<div class="section-head plans-heading"><h1>${section === 'wish' ? 'Места' : 'Планы'}</h1>
+  return `<div class="section-head plans-heading"><h1>Планы</h1>
     ${datesLabel ? `<p>${icon('calendar')}${escape(datesLabel)}</p>` : ''}</div>
-    <div class="sections">${planNavigation(section)}${section === 'days' ? dayIndex + timeline : places}</div>`;
+    <div class="sections">${dayIndex}${timeline}</div>`;
 }
 
 function bookings() {
@@ -704,8 +688,7 @@ function paintGlobalSearch(){
   const q=form.elements.query.value.trim(),out=form.querySelector('#global-results');
   if(!q){out.innerHTML='<p class="meta">Введите название, сумму, дату или адрес.</p>';return;}
   const found=searchRecords(trip(),q);
-  const checks=Object.values(trip().settings.checklist||{}).filter(x=>x&&x.title.toLowerCase().includes(q.toLowerCase()));
-  out.innerHTML=(found.length?found.map(({type,item})=>rowButton(item,type,`${iconBadge(({expenses:'wallet',transfers:'transfer',bookings:'bed',route:'calendar',wish:'pin'})[type])}<span class="record-copy"><strong>${escape(item.title)}</strong><small>${escape(labels[type])} · ${escape(item.address||item.date||'')}</small></span>${icon('arrow')}`)).join(''):'')+checks.map(t=>button(t.title+' · Чек-лист','search-checklist','subtle')).join('')||'<p class="empty">Ничего не найдено.</p>';
+  out.innerHTML=(found.length?found.map(({type,item})=>rowButton(item,type,`${iconBadge(({expenses:'wallet',transfers:'transfer',bookings:'bed',route:'calendar',wish:'pin'})[type])}<span class="record-copy"><strong>${escape(item.title)}</strong><small>${escape(labels[type])} · ${escape(item.address||item.date||'')}</small></span>${icon('arrow')}`)).join(''):'')||'<p class="empty">Ничего не найдено.</p>';
 }
 function allMapMarkers(t) {
   const entries=[];
@@ -725,8 +708,8 @@ function mapPage(){
   const filters=[['all','Все'],['bookings','Отель'],['route','Планы'],['wish','Места'],['food','Еда'],['expenses','Расходы']];
   const markers=mapMarkers();const linked=new Set(allMapMarkers(trip()).flatMap(m=>m.refs.map(r=>r.key)));const missing=['bookings','route','wish'].flatMap(type=>trip()[type].filter(x=>!linked.has(type+':'+x.id)).map(item=>({type,item})));
   return `<section class="map-world"><div id="trip-map" class="interactive-map"></div>${!navigator.onLine?'<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>':''}
-    <div class="map-floating-top"><div class="map-title-row"><h1>Карта поездки</h1><div class="actions">${button('Найти','map-search','subtle')}${button('◎','map-locate','subtle')}</div></div><div class="map-filter-bar">${filters.map(([id,label])=>`<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
-    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list"><summary>${markers.length} точек · список${missing.length?' · без координат: '+missing.length:''}</summary>${markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}"><strong>${escape(m.title)}</strong><span>${escape(m.address||labels[m.section])}</span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
+    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}${button('◎','map-locate','subtle')}</div></div><div class="map-filter-bar">${filters.map(([id,label])=>`<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
+    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list" ${mapFilter==='wish'?'open':''}><summary>${markers.length} точек · список${missing.length?' · без координат: '+missing.length:''}</summary>${mapFilter==='wish'?`<div class="map-wishlist">${trip().wish.map(placeEntry).join('')||'<p class="meta">Вишлист пока пуст.</p>'}${button('Добавить место','add-menu','subtle',actionData('wish'))}</div>`:markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}"><strong>${escape(m.title)}</strong><span>${escape(m.address||labels[m.section])}</span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${mapFilter!=='wish'&&missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
     </section>`;
 }
 function selectMapMarker(marker, move) {
@@ -741,8 +724,8 @@ function openMapSearch(){
   form.innerHTML=`<label class="field">Название или адрес<input name="query" required maxlength="200" placeholder="Например, кафе в Dubai Marina"></label><div id="map-local-results"></div><div id="photo-results" aria-live="polite"></div><p class="form-error" role="alert" hidden></p>${editActions('<button type="submit" class="btn primary">Найти</button>')}`;showEditor();
 }
 function checklistPanel(){const tasks=Object.entries(trip().settings.checklist||{}).filter(([,v])=>v!==null);return panel(iconBadge('check','mint')+'Чек-лист',`<div class="checklist-items">${tasks.map(([id,t])=>`<div class="checklist-row"><button type="button" class="chip" data-action="checklist-toggle" data-id="${id}" aria-pressed="${t.done}">${icon(t.done?'check':'plus')}</button><span class="${t.done?'task-done':''}">${escape(t.title)}</span>${button('×','checklist-delete','subtle',`data-id="${id}"`)}</div>`).join('')||'<p class="meta">Добавьте вещи и задачи для поездки.</p>'}</div><form id="checklist-form" class="inline-tool"><input name="title" maxlength="150" required placeholder="Новая задача" aria-label="Новая задача"><button class="btn primary" type="submit">+</button></form>`);}
-function converterPanel(){return panel(iconBadge('transfer','yellow')+'Конвертер валют',`<p class="meta">Курс из настроек поездки · работает офлайн</p><div class="inline-tool"><input id="convert-amount" type="number" min="0" step="0.01" value="100" aria-label="Сумма"><select id="convert-from" aria-label="Из валюты">${currencies.map(c=>`<option>${c}</option>`).join('')}</select><select id="convert-to" aria-label="В валюту">${currencies.map(c=>`<option ${c==='RUB'?'selected':''}>${c}</option>`).join('')}</select></div><output id="convert-result" class="convert-result"></output>`);}
-function paintConverter(){const amount=app.querySelector('#convert-amount'),out=app.querySelector('#convert-result');if(!amount||!out)return;const rates=trip().settings.rates,a=rates[app.querySelector('#convert-from').value],b=rates[app.querySelector('#convert-to').value];out.textContent=a>0&&b>0&&amount.value!==''&&Number.isFinite(+amount.value)&&+amount.value>=0?money(+amount.value*a/b,app.querySelector('#convert-to').value):'Укажите сумму и курсы в профиле';}
+function converterPanel(){const opts=currencies.map(c=>`<option>${c}</option>`).join('');return panel(iconBadge('transfer','yellow')+'Конвертер валют',`<p class="meta">Курс из настроек поездки · работает офлайн</p><div class="converter-grid"><label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="100"></label><label class="field">Из валюты<select id="convert-from">${opts}</select></label><label class="field converter-target">В валюту<select id="convert-to">${currencies.map(c=>`<option ${c==='RUB'?'selected':''}>${c}</option>`).join('')}</select></label></div><output id="convert-result" class="convert-result" aria-live="polite"></output>`);}
+function paintConverter(){const amount=app.querySelector('#convert-amount'),out=app.querySelector('#convert-result');if(!amount||!out)return;const rates=trip().settings.rates,a=app.querySelector('#convert-from').value==='AED'?1:rates[app.querySelector('#convert-from').value],b=app.querySelector('#convert-to').value==='AED'?1:rates[app.querySelector('#convert-to').value];out.textContent=a>0&&b>0&&amount.value!==''&&Number.isFinite(+amount.value)&&+amount.value>=0?money(+amount.value*a/b,app.querySelector('#convert-to').value):'Укажите сумму и курсы в профиле';}
 function settingsPage() {
   const settings = trip().settings;
   const rates = currencies.slice(1).map(currency => settings.rates[currency] ? `1 ${currency} = ${formatRate(settings.rates[currency])} AED` : `${currency} · курс не задан`);
@@ -755,15 +738,15 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${checklistPanel()}${converterPanel()}
+    ${converterPanel()}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
 }
 
 function render() {
-  mapView?.destroy();
-  mapView = undefined;
+  const keepMap = Boolean(state?.trip && page() === 'map' && mapView && app.querySelector('#trip-map'));
+  if (!keepMap) { mapView?.destroy(); mapView = undefined; }
   nav.hidden = !state?.trip;
   const name = state?.trip?.settings.names[state.slot] || '';
   profile.innerHTML = state?.trip ? avatar(name,state.slot) : '';
@@ -782,6 +765,16 @@ function render() {
   const activeTab = currentPage;
   nav.innerHTML = `<div class="dock-row"><div class="nav-tabs">${tabs.map(([id, glyph, label]) => `<a href="#${id}" ${id === activeTab ? 'aria-current="page"' : ''}>${icon(glyph)}${label}</a>`).join('')}</div>
     <button class="dock-add" type="button" data-action="quick-add" aria-label="Добавить">${icon('plus')}</button></div>`;
+  if (keepMap) {
+    const next = document.createElement('template'); next.innerHTML = mapPage();
+    for (const selector of ['.map-floating-top','.map-floating-bottom']) {
+      const old = app.querySelector(selector), fresh = next.content.querySelector(selector);
+      if(old && fresh) { const wasOpen=old.querySelector('details')?.open; old.replaceWith(fresh); if(wasOpen && fresh.querySelector('details'))fresh.querySelector('details').open=true; }
+    }
+    mapView.setMarkers(mapMarkers()); mapView.setView(mapCamera);
+    if(activePin)selectMapMarker(mapMarkerByKey(activePin),false);
+    return;
+  }
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
   if (currentPage === 'home' || currentPage === 'route') void loadWeather();
   paintConverter();
@@ -1587,7 +1580,8 @@ async function actions(event) {
     }
     if (action === 'review') openEditor('review', id);
     if (action === 'route-section') {
-      section = mode;
+      if(mode==='wish'){mapFilter='wish';activePin='';mapPreview=null;if(page()!=='map')location.hash='map';else render();return;}
+      section = 'days';
       if (page() !== 'route') location.hash = 'route';
       else render();
     }

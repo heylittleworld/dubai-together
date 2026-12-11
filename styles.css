@@ -1283,3 +1283,25 @@ body:has(#app[data-section=map]) .masthead,body:has(#app[data-section=map]) .nav
 .map-world .map-floating-top{top:calc(var(--safe-top) + 62px);}.map-world .map-z-controls{top:calc(var(--safe-top) + 169px);}
 .sync-status[data-status=busy]{display:none;}
 body:has(#app[data-section=map]) #sync-status{position:fixed;top:calc(var(--safe-top) + 50px);left:50%;transform:translateX(-50%);z-index:6;}
+
+/* v7.2: native MapLibre canvas; no CSS transforms on the map or its markers. */
+.maplibre-viewport{position:absolute;inset:0;overflow:hidden;touch-action:none;isolation:isolate;}
+.maplibre-viewport canvas{max-width:none;outline-offset:-2px;}
+.dt-map-pin{display:grid;place-items:center;width:39px;height:39px;border:2px solid white;border-radius:50%;background:radial-gradient(circle at 30% 5%,#fff,#eee5fa);color:var(--pin,#7954ad);box-shadow:0 3px 8px #42345d55;font-size:15px;font-weight:800;cursor:pointer;transition:none!important;}
+.dt-map-cluster{background:linear-gradient(145deg,#e7d8ff,#b9a2df);color:#4b326e;}
+.map-engine-status{position:absolute;left:12px;right:65px;top:50%;z-index:2;padding:10px 12px;border-radius:16px;background:#fffef4ed;color:#59456f;font-size:.8rem;pointer-events:none;}
+.map-engine-status[hidden]{display:none;}
+.map-world .maplibregl-ctrl-bottom-right{bottom:calc(var(--safe-bottom) + 77px);right:12px;}
+.map-world .map-z-controls{top:calc(var(--safe-top) + 151px);gap:6px;}
+.map-world .map-control{width:39px;height:39px;min-height:39px;padding:0;}
+.map-world .map-title-row{padding:5px 12px;}.map-world .map-filter-bar .chip{min-height:32px;padding:4px 11px;}
+.map-world .map-filter-bar{margin-top:5px;}
+
+/* v7.3: avoid intrinsic iOS select width overflow */
+.converter-grid {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:10px;align-items:end;}
+.converter-grid .field {min-width:0;margin:0;}
+.converter-grid input,.converter-grid select {width:100%;min-width:0;max-width:100%;box-sizing:border-box;}
+.converter-target {grid-column:1/-1;}
+.convert-result {font-size:clamp(1rem,5vw,1.45rem);overflow-wrap:anywhere;}
+.map-wishlist {display:grid;gap:8px;min-width:0;}
+.map-wishlist .club-place {margin:0;}

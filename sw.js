@@ -1,8 +1,8 @@
 const scope = self.registration.scope;
 const prefix = 'dubai-together-shell-' + new URL(scope).pathname + '-';
-const CACHE = prefix + 'v17';
+const CACHE = prefix + 'v19';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './model.js', './import.js', './config.js', './map.js', './assistant-input.js',
-  './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './dubai-skyline.webp']
+  './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './dubai-skyline.webp', './vendor/maplibre-gl.js', './vendor/maplibre-gl.css']
   .map(path => new URL(path, scope).href);
 
 self.addEventListener('install', event => {
