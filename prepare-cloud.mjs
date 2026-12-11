@@ -11,7 +11,7 @@ const root = import.meta.dirname;
 const output = join(root, 'dist');
 const pages = join(output, 'pages');
 await mkdir(pages, { recursive: true });
-const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg',
+const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg', 'dubai-skyline.webp',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 await Promise.all(assets.map(asset => copyFile(join(root, 'public', asset), join(pages, asset))));
 for (const file of ['index.html', 'sw.js', 'app.mjs', 'model.mjs', 'import.mjs', 'map.mjs', 'assistant-input.mjs']) {

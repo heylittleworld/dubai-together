@@ -49,6 +49,7 @@ const assets = new Map([
   ['/icon-192.png', ['icon-192.png', 'image/png']],
   ['/icon-512.png', ['icon-512.png', 'image/png']],
   ['/apple-touch-icon.png', ['apple-touch-icon.png', 'image/png']],
+  ['/dubai-skyline.webp', ['dubai-skyline.webp', 'image/webp']],
 ]);
 const host = process.env.DUBAI_HOST || '127.0.0.1';
 const publicHost = process.env.DUBAI_PUBLIC_HOST?.toLowerCase();
