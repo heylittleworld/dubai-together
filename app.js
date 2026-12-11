@@ -169,6 +169,39 @@ function panel(title, content, action = '', extraClass = '') {
   return `<section class="panel ${extraClass}"><div class="section-head"><h2>${title}</h2>${action}</div>${content}</section>`;
 }
 
+// User-selected photos stay on this device. No remote image requests.
+function avatarKey(i) {
+  const settings = trip().settings;
+  return 'dubai-together-avatar-v1:' + appRoot.pathname + ':' + JSON.stringify([settings.name, settings.start, settings.names[i], i]);
+}
+function avatarPhoto(i) {
+  try { const src = localStorage.getItem(avatarKey(i)); return /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(src || '') ? src : ''; } catch { return ''; }
+}
+function avatar(name, i) {
+  const src = avatarPhoto(i);
+  return `<span class="person-avatar person-${i}" aria-hidden="true">${src ? `<img src="${src}" alt="">` : escape(name.trim().charAt(0).toUpperCase())}</span>`;
+}
+function avatarSettings() {
+  return `<div class="avatar-settings">${trip().settings.names.map((name,i)=>`<div class="avatar-setting person-${i}">${avatar(name,i)}<strong>${escape(name)}</strong><label class="avatar-upload">Выбрать фото<input type="file" accept="image/*" data-avatar-slot="${i}" aria-label="Фото ${escape(name)}"></label>${avatarPhoto(i)?`<button type="button" class="btn subtle" data-action="remove-avatar" data-id="${i}">Удалить фото</button>`:''}</div>`).join('')}</div><p class="meta">Фото хранятся на этом устройстве. На втором телефоне их можно выбрать отдельно.</p>`;
+}
+async function saveAvatar(file, i) {
+  if (!file || ![0,1].includes(i)) return;
+  if (file.size > 20*1024*1024) throw new Error('Фото слишком большое (до 20 МБ).');
+  const key = avatarKey(i);
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url;
+    await img.decode();
+    const size = Math.min(img.naturalWidth,img.naturalHeight);
+    if (!size) throw new Error('Не удалось открыть фото.');
+    const canvas = document.createElement('canvas'); canvas.width=canvas.height=256;
+    canvas.getContext('2d').drawImage(img,(img.naturalWidth-size)/2,(img.naturalHeight-size)/2,size,size,0,0,256,256);
+    if (!state?.trip || key !== avatarKey(i)) return;
+    localStorage.setItem(key,canvas.toDataURL('image/jpeg',.85));
+    render(); notify('Фото сохранено на устройстве');
+  } finally { URL.revokeObjectURL(url); }
+}
+
 function paidBreakdown(finance) {
   const percentages = finance.total ? [Math.round(finance.paid[0] / finance.total * 100), 0] : [0, 0];
   if (finance.total) percentages[1] = 100 - percentages[0];
@@ -176,7 +209,7 @@ function paidBreakdown(finance) {
     <div class="paid-track" aria-hidden="true">${finance.paid.map((paid, i) => paid > 0
       ? `<span class="person-${i}" data-paid="${paid}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
     <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
-      <span class="person-avatar" aria-hidden="true">${escape(name.trim().charAt(0).toUpperCase())}</span>
+      ${avatar(name,i)}
       <span><span class="person-name">${escape(name)}</span><strong>${fils(finance.paid[i])}</strong><small class="person-percent">${percentages[i]}% от оплат</small>
       ${finance.total ? `<span class="sr-only"> · ${percentages[i]}% от всех оплат</span>` : ''}</span></div>`).join('')}</div>
   </div>`;
@@ -206,10 +239,12 @@ function budget(finance) {
   return panel(iconBadge('wallet') + 'Бюджет поездки', `
     <div class="grid budget-cards">
       <div><span class="meta">Фактические расходы</span><strong>${fils(finance.total)}</strong></div>
+    </div>
+    ${paidBreakdown(finance)}
+    <div class="budget-projections">
       <div><span class="meta">Ещё запланировано</span><strong>${fils(pending)}</strong></div>
       <div><span class="meta">Прогноз на поездку</span><strong>${fils(projected)}</strong></div>
     </div>
-    ${paidBreakdown(finance)}
     ${progress}
     <p class="budget compact-budget-note">${limit ? (rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)) : 'Общий лимит можно задать в профиле.'}</p>
     ${planned.unknown ? `<p class="budget-unknown">${icon('clock')} Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}
@@ -284,20 +319,20 @@ function home(finance) {
     ['bookings', 'Брони', 'Отель, билеты и другое', 'bed', 'peach', trip().bookings.length],
     ['expenses', 'Расходы', 'Покупки и оплаты', 'wallet', 'pink', trip().expenses.length + trip().bookings.filter(item => item.paid && item.amount > 0).length],
   ];
-  return `<div class="trip-heading skyline"><div class="hero-kicker"><span>OUR TRIP</span><span class="hero-heart">${icon('heart')}</span></div><h1>${escape(settings.name)}</h1>
+  return `<div class="home-scene"><div class="trip-heading skyline"><div class="hero-kicker"><span>OUR TRIP</span></div><h1>${escape(settings.name)} <span class="hero-heart">${icon('heart')}</span></h1>
     ${settings.start ? `<p class="trip-date">${icon('calendar')}${escape(tripDates())}${duration ? `<span>${duration}</span>` : ''}</p>`
     : '<a href="#profile">Задать даты поездки</a>'}</div>
-    <div class="sections">
-      ${tripWidgets(settings, until, duration, currentDate)}
+    ${tripWidgets(settings, until, duration, currentDate)}
+    <div class="sections home-stack">
       <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => `<a href="#${id === 'wish' ? 'route' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="wish"' : ''} class="shortcut tone-${tone}">
-        ${iconBadge(glyph, tone)}<span><strong>${title}</strong><small>${caption}</small></span><b>${count}</b>${icon('arrow')}</a>`).join('')}</div>
+        ${iconBadge(glyph, tone)}<strong>${title}</strong><b>${count}</b></a>`).join('')}</div>
       ${budget(finance)}
       <a class="balance-card" href="#expenses">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong><small>${escape(debtText(finance.debt))}</small></span>
         <b>${fils(Math.abs(finance.debt))}</b>${icon('arrow')}</a>
       ${panel(iconBadge('calendar') + 'Ближайшие планы', next.length ? next.map(item => rowButton(item, 'route',
         `${iconBadge('calendar')}<span class="record-copy"><strong>${escape(item.title)}</strong><span>${day(item.date)}${item.time ? ' · ' + escape(item.time) : ''}</span></span>`)).join('')
         : '<p class="empty">Предстоящих событий пока нет.</p>', '<a href="#route">Все планы</a>')}
-    </div>`;
+    </div></div>`;
 }
 
 function expenseEntry(item, type) {
@@ -402,7 +437,7 @@ function placeEntry(item) {
   const placed = trip().route.find(event => event.wishId === item.id);
   const [glyph,tone] = foodItem(item) ? categoryVisual.Еда : ['pin','mint'];
   return `<article class="club-place tone-${tone}"><button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
-    <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}"><span class="person-avatar">${escape(name.trim().charAt(0).toUpperCase())}</span><small>${escape(reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
+    <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}">${avatar(name,i)}<small>${escape(reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
 function planNavigation(current) {
@@ -518,6 +553,7 @@ function settingsPage() {
     ` : ''}`;
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
+    ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -528,7 +564,7 @@ function render() {
   mapView = undefined;
   nav.hidden = !state?.trip;
   const name = state?.trip?.settings.names[state.slot] || '';
-  profile.textContent = name.trim().charAt(0).toUpperCase();
+  profile.innerHTML = state?.trip ? avatar(name,state.slot) : '';
   profile.setAttribute('aria-label', 'Профиль');
   assistantButton.hidden = !state?.trip;
   document.querySelector('.brand-icon').innerHTML = icon('plane');
@@ -615,7 +651,7 @@ function paymentFields(type, item) {
   const amount = pair(field('Сумма', 'amount', item.amount, 'number', booking ? maxMoney : 'required min="0.01" max="1000000" step="0.01"'),
     select('Валюта', 'currency', item.currency || 'AED', currencies));
   const rate = field('Курс к AED', 'rate', item.rate, 'number', 'min="0.000001" max="1000" step="any"');
-  const payer = `<fieldset class="payer-picker"><legend>${transfer ? 'Кто перевела' : 'Кто заплатила'}</legend><div class="payer-options">${names.map((name,i)=>`<label class="person-${i}"><input type="radio" name="payer" value="${i}" ${(item.payer ?? state.slot) === i ? 'checked' : ''}><span><span class="person-avatar">${escape(name.trim().charAt(0).toUpperCase())}</span><strong>${escape(name)}</strong>${icon('check')}</span></label>`).join('')}</div></fieldset>`;
+  const payer = `<fieldset class="payer-picker"><legend>${transfer ? 'Кто перевела' : 'Кто заплатила'}</legend><div class="payer-options">${names.map((name,i)=>`<label class="person-${i}"><input type="radio" name="payer" value="${i}" ${(item.payer ?? state.slot) === i ? 'checked' : ''}><span>${avatar(name,i)}<strong>${escape(name)}</strong>${icon('check')}</span></label>`).join('')}</div></fieldset>`;
   const split = transfer ? '' : `<div class="split-picker"><div class="split-caption"><strong>Распределение</strong><span data-split-label>${format.format(item.share ?? 50)} / ${format.format(100-(item.share ?? 50))}%</span></div><div class="split-bar"><i class="person-0" style="width:${Number(item.share ?? 50)}%"></i><i class="person-1"></i></div><div class="split-options">${[[50,'50 / 50'],[100,names[0]],[0,names[1]]].map(([value,label])=>`<button type="button" class="chip" data-share="${value}" aria-pressed="${(item.share ?? 50)===value}">${escape(label)}</button>`).join('')}</div>${field(`Доля «${names[0]}», %`,'share',item.share ?? 50,'number','required min="0" max="100" step="0.01"')}</div>`;
   const details = booking ? pair(payer, split) + checkbox('Бесплатно', 'free', item.free) + field('Дата оплаты', 'paidDate', item.paidDate, 'date')
     : split;
@@ -1139,6 +1175,7 @@ app.addEventListener('submit', async event => {
 });
 
 app.addEventListener('change', event => {
+  if (event.target.matches('[data-avatar-slot]')) { void saveAvatar(event.target.files?.[0], Number(event.target.dataset.avatarSlot)).catch(error=>notify(error.message || 'Не удалось сохранить фото')); return; }
   const { id, value } = event.target;
   if (id === 'plan-day') selectedDay = value;
   else if (id === 'map-filter') { mapFilter = value; activePin = ''; }
@@ -1156,6 +1193,7 @@ async function actions(event) {
   }
   const { action, type, id, date, mode, food } = control.dataset;
   try {
+    if (action === 'remove-avatar' && ['0','1'].includes(id)) { localStorage.removeItem(avatarKey(Number(id))); render(); return; }
     if (action === 'assistant') openAssistant(type);
     if (action === 'record') openRecord(type, id);
     if (action === 'quick-add') openContextAdd();
