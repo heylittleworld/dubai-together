@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {validLocation,locationFromLink,markerData,rasterStyle} from '../map.js';
+assert(validLocation({lat:25.198,lng:55.271}));
+assert(!validLocation({lat:95,lng:55}));
+assert.deepEqual(locationFromLink('https://www.google.com/maps?q=25.198,55.271'),{lat:25.198,lng:55.271});
+assert.deepEqual(markerData([{key:'a',type:'wish',title:'Dubai',point:{lat:25.198,lng:55.271}},{key:'b',point:{lat:NaN,lng:2}}]).features[0].geometry.coordinates,[55.271,25.198]);
+assert.equal(markerData([{key:'b',point:{lat:NaN,lng:2}}]).features.length,0);
+assert.equal(rasterStyle().sources.osm.tileSize,256);
+const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
+assert(app.includes('if (!keepMap) { mapView?.destroy();'));
+assert(app.includes('mapView.setMarkers?.(mapMarkers());'));assert(!app.includes('mapView.setView(mapCamera)'));
+assert(readFileSync(new URL('../sw.js',import.meta.url),'utf8').includes('./vendor/maplibre-gl.js'));
+console.log('PASS v7.2 coordinates, invalid points, raster fallback, persistent map integration, offline shell assets');

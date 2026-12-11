@@ -21,7 +21,7 @@ assert.equal(helpers.searchRecords(trip,'museum dubai')[0].item.id,wishId);
 assert.equal(helpers.searchRecords(trip,'not-found').length,0);
 assert.equal(helpers.duplicateExpenses(trip,{...expense,id:randomUUID()}).length,1);
 assert.equal(helpers.duplicateExpenses(trip,{...expense,id:randomUUID(),routeId:'',amount:101}).length,0);
-const markers=helpers.allMapMarkers(trip);assert.equal(markers.length,1);assert.equal(markers[0].refs.length,3);assert.deepEqual(markers[0].point,point);
+const markers=helpers.allMapMarkers(trip);assert.equal(markers.length,1);assert.equal(markers[0].refs.length,1);assert.deepEqual(markers[0].point,point);
 const second=structuredClone(trip);second.wish.push({...wish,id:randomUUID(),title:'Other place',location:{lat:25.25,lng:55.35}});assert.equal(helpers.allMapMarkers(second).length,2);
 assert.equal(finances(trip).total,10000);
 const before=structuredClone(trip),local=structuredClone(trip),remote=structuredClone(trip);

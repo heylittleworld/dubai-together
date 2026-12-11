@@ -22,6 +22,7 @@ function storeSession(token) {
 }
 function clearSession() {
   memorySession = '';
+  clearPhotoUrls();
   try { localStorage.removeItem(sessionKey); } catch {}
   try { sessionStorage.removeItem(sessionKey); } catch {}
 }
@@ -92,7 +93,14 @@ let assistantBatch=null;
 let assistantRecentPlaces=[];
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`;
-const fils = value => money(value / 100);
+const displayCurrencyKey = 'dubai-together-display-currency:' + appRoot.pathname;
+function displayCurrency(){try{const c=localStorage.getItem(displayCurrencyKey);if(currencies.includes(c)&&trip()?.settings.rates[c]>0)return c;}catch{}return 'AED';}
+const fils = value => {const c=displayCurrency();return money(value / 100 / (trip()?.settings.rates[c]||1),c);};
+function currencySwitch(){return `<div class="currency-switch" aria-label="Валюта отображения">${currencies.map(c=>`<button type="button" class="chip" data-action="display-currency" data-mode="${c}" aria-pressed="${displayCurrency()===c}" ${trip().settings.rates[c]>0?'':'disabled'}>${c}</button>`).join('')}</div>${trip().settings.ratesMode==='auto'?'<a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a>':''}`;}
+function ratePayload(data){const a=Number(data?.rates?.AED),r=Number(data?.rates?.RUB),stamp=Number(data?.time_last_update_unix);if(data?.result!=='success'||data.base_code!=='USD'||!(a>0&&a<=1000&&r>0&&a/r>=.000001&&a/r<=1000)||!Number.isFinite(stamp)||stamp<=0)throw Error('Не удалось получить корректный курс');return {rates:{AED:1,USD:a,RUB:a/r},ratesUpdatedAt:new Date(stamp*1000).toISOString(),ratesMode:'auto'};}
+let ratesPending=false,ratesAttempt=0;
+async function refreshRates(force=false){if(!state?.trip||ratesPending||document.hidden||!navigator.onLine)return false;const settings=trip().settings;if(!force&&(settings.ratesMode!=='auto'||Date.now()-Date.parse(settings.ratesUpdatedAt||0)<86400000||Date.now()-ratesAttempt<3600000||dialog.open||writes))return false;ratesPending=true;ratesAttempt=Date.now();const initialSession=readSession();const initialRates=structuredClone(settings.rates),initialMode=settings.ratesMode;const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch('https://open.er-api.com/v6/latest/USD',{signal:controller.signal});if(!response.ok)throw Error('Сервис курсов недоступен');const result=ratePayload(await response.json());if(!state?.trip||readSession()!==initialSession)return false;if(!force&&trip().settings.ratesMode!=='auto')return false;await changeTrip(next=>{if(!equal(next.settings.rates,initialRates)||next.settings.ratesMode!==initialMode)throw Error('Курсы уже изменены. Повторите обновление.');Object.assign(next.settings,result);});return true;}finally{clearTimeout(timer);ratesPending=false;}}
+function rateSummary(){const r=trip().settings.rates;return [r.RUB>0?'1 AED ≈ '+money(1/r.RUB,'RUB'):'',r.USD>0?'1 USD ≈ '+money(r.USD,'AED'):''].filter(Boolean).join(' · ')||'Укажите курсы в профиле';}
 const day = value => value ? displayDate.format(new Date(value + 'T00:00:00Z')) : '';
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dubai' }).format(new Date());
 const trip = () => state.trip;
@@ -103,6 +111,12 @@ const actionData = (type, id = '') => `data-type="${type}" data-id="${id}"`;
 const safeHttp = value => { try { return ['http:', 'https:'].includes(new URL(value).protocol) ? value : ''; } catch { return ''; } };
 const external = (url, label) => safeHttp(url) ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
 const placePhoto = item => validPlacePhoto(item?.photo) ? `<figure class="place-photo"><img src="${escape(item.photo.url)}" alt="${escape(item.title||'Место')}" loading="lazy" referrerpolicy="no-referrer" ><figcaption>${escape(item.photo.artist)} · ${external(item.photo.licenseUrl,item.photo.license)||escape(item.photo.license)} · ${external(item.photo.source,'Wikimedia Commons')}</figcaption></figure>` : '';
+const isImageFile=f=>/\.(?:jpe?g|png|webp|heic|heif)$/i.test(f?.name||'');
+function recordPhoto(item){const publicPhoto=placePhoto(item);const file=[...(item?.files||[])].reverse().find(isImageFile);return file?`<figure class="place-photo attached-photo"><img data-photo-id="${escape(file.id)}" alt="${escape(item.title||'Фото')}" hidden><span class="photo-fallback meta">Загружаем фото…</span></figure>`:publicPhoto;}
+let photoUrls=new Map();let photoPending=new Map();
+function clearPhotoUrls(){for(const url of photoUrls.values())URL.revokeObjectURL(url);photoUrls.clear();photoPending.clear();}
+async function photoUrl(id){if(photoUrls.has(id))return photoUrls.get(id);if(photoPending.has(id))return photoPending.get(id);const session=readSession();const promise=(async()=>{let blob=offlineDoc?.uploads?.find(f=>f.id===id)?.blob||offlineDoc?.fileCache?.find(f=>f.id===id)?.blob;if(!blob){blob=await (await apiFetch('attachments/'+id)).blob();if(offlineDoc&&offlineKey){const cached=blob;await locked(async()=>{if(offlineDoc&&readSession()===session)await persistOffline({...offlineDoc,fileCache:[...(offlineDoc.fileCache||[]).filter(f=>f.id!==id),{id,blob:cached}]});}).catch(()=>{});}}if(!/^image\/(jpeg|png|webp|heic|heif)$/i.test(blob.type))throw Error('Файл не является фото');if(readSession()!==session)throw Error('Сессия изменена');const url=URL.createObjectURL(blob);photoUrls.set(id,url);return url;})().finally(()=>photoPending.delete(id));photoPending.set(id,promise);return promise;}
+function hydratePhotos(root){for(const img of root.querySelectorAll('img[data-photo-id]')){if(img.dataset.loading)return;img.dataset.loading='1';const fallback=img.nextElementSibling;img.onload=()=>{img.hidden=false;if(fallback)fallback.hidden=true;};img.onerror=()=>{img.hidden=true;if(fallback){fallback.hidden=false;fallback.textContent='Фото не удалось открыть. Исходный файл доступен в редакторе записи.';}};photoUrl(img.dataset.photoId).then(url=>{if(img.isConnected)img.src=url;}).catch(()=>{if(fallback&&fallback.isConnected)fallback.textContent='Фото пока недоступно';});}}
 const fileLinks = files => files?.length ? `<div class="files">${files.map(file => cloud
   ? `<button type="button" class="file-link" data-action="download" data-id="${escape(file.id)}" data-name="${escape(file.name)}">${escape(file.name)}</button>`
   : `<a href="/api/attachments/${escape(file.id)}">${escape(file.name)}</a>`).join('')}</div>` : '';
@@ -416,7 +430,7 @@ function budget(finance) {
   const projected = finance.total + pending;
   const rest = limit - projected;
   const progress = limit ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
-  return panel(iconBadge('wallet') + 'Бюджет поездки', `
+  return panel(iconBadge('wallet') + 'Бюджет поездки', `${currencySwitch()}
     <div class="grid budget-cards">
       <div><span class="meta">Фактические расходы</span><strong>${fils(finance.total)}</strong></div>
     </div>
@@ -482,8 +496,10 @@ async function loadWeather() {
   } catch {} finally { clearTimeout(timer); weatherPending=false; paintWeather(); }
 }
 function tripWidgets(settings, until, duration, currentDate) {
-  const status=until===null?'Указать даты':until>0?dayCount(until):until===0?'Сегодня':!settings.end||currentDate<=settings.end?'В поездке':'Завершена';
-  const caption=until!==null&&until>0?'До поездки': 'Наша поездка';
+  const total=settings.start&&settings.end?daysBetween(settings.start,settings.end)+1:0;
+  const active=until!==null&&until<=0&&(!settings.end||currentDate<=settings.end);
+  const status=until===null?'Указать даты':until>0?dayCount(until):active?`День ${1-until}${total?' из '+total:''}`:'Завершена';
+  const caption=until===null||until>0?'До поездки':active?'Мы в поездке!':'Наша поездка';
   return `<div class="trip-widgets"><a class="trip-mini countdown-mini" href="#profile">${iconBadge('plane','lilac')}<span><small>${caption}</small><strong>${escape(status)}</strong>${duration?`<small>${escape(duration)} вместе</small>`:''}</span>${icon('arrow')}</a><div class="trip-mini weather-mini" data-weather="">${weatherHTML()}</div></div>`;
 }
 
@@ -495,7 +511,7 @@ function home(finance) {
   const duration = settings.end && settings.start ? dayCount(daysBetween(settings.start, settings.end) + 1) : '';
   const links = [
     ['route', 'Планы', 'Маршрут по дням', 'calendar', 'lilac', trip().route.length],
-    ['wish', 'Места', 'Совместный список', 'pin', 'mint', trip().wish.length],
+    ['wish', 'Карта', 'Места и отель', 'pin', 'mint', countMapCollection(trip())],
     ['bookings', trip().bookings.length===1&&trip().bookings[0].kind==='Отель'?'Отель':'Брони', 'Отель, билеты и другое', 'bed', 'peach', trip().bookings.length],
     ['expenses', 'Расходы', 'Покупки и оплаты', 'wallet', 'pink', trip().expenses.length + trip().bookings.filter(item => item.paid && item.amount > 0).length],
   ];
@@ -504,10 +520,10 @@ function home(finance) {
     : '<a href="#profile">Задать даты поездки</a>'}</div>
     ${tripWidgets(settings, until, duration, currentDate)}
     <div class="sections home-stack">
-      <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'map' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="wish"' : ''} class="shortcut tone-${tone}">
+      <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'map' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="map-all"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<strong>${title}</strong><b>${count}</b></a>`).join('')}</div>
       ${budget(finance)}
-
+      <a class="rate-bubble" href="#profile">${iconBadge('transfer','yellow')}<span>${escape(rateSummary())}${trip().settings.ratesMode==='auto'?'<small>Курс справочный · ExchangeRate-API</small>':''}</span>${icon('arrow')}</a>
       <a class="balance-card" href="#expenses">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong><small>${escape(debtText(finance.debt))}</small></span>
         <b>${fils(Math.abs(finance.debt))}</b>${icon('arrow')}</a>
       ${panel(iconBadge('calendar') + 'Ближайшие планы', next.length ? next.map(item => rowButton(item, 'route',
@@ -520,7 +536,7 @@ function expenseEntry(item, type) {
   const transfer = type === 'transfers';
   const booking = type === 'bookings';
   const names = trip().settings.names;
-  const converted = item.currency === 'AED' ? '' : ' · ' + fils(toFils(item.amount, item.rate));
+  const converted = item.currency === displayCurrency() ? '' : ' · ≈ ' + fils(toFils(item.amount, item.rate));
   const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
     : `${names[item.payer]} оплатила · ${item.category}`;
   const entryDate = booking ? item.paidDate : item.date;
@@ -557,7 +573,7 @@ function expenses(finance) {
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
   const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
     + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'));
-  return header('Расходы') + `
+  return header('Расходы') + `${currencySwitch()}
     <div class="sections">
       ${duplicateNotice}
         <section class="panel finance-total"><div class="finance-head"><div><p>Всего потрачено</p><strong>${fils(finance.total)}</strong></div>
@@ -608,8 +624,8 @@ function timelineItem(entry) {
   return `<li class="club-timeline-row tone-${tone}">
     <div class="club-time"><span>${time ? escape(time) : '—'}</span>${endTime ? `<small>${escape(endTime)}</small>` : ''}</div>
     <div class="club-event ${item.done ? 'is-visited' : ''}">
-      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}<span class="club-event-meta">${escape([cost,!booking && item.travel ? 'В дороге ' + item.travel : ''].filter(Boolean).join(' · '))}</span></span>${icon('arrow')}</button>
-      ${placePhoto(item.photo ? item : place)}${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
+      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}${booking?`<span class="club-event-meta">${escape(cost)}</span>`:''}</span>${icon('arrow')}</button>
+      ${recordPhoto(item)||(!item.photoHidden?recordPhoto(place):'')}${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
     </div></li>`;
 }
 
@@ -617,7 +633,7 @@ function placeEntry(item) {
   const reviews = item.reviews || [null,null];
   const placed = trip().route.find(event => event.wishId === item.id);
   const [glyph,tone] = foodItem(item) ? categoryVisual.Еда : ['pin','mint'];
-  return `<article class="club-place tone-${tone}">${placePhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
+  return `<article class="club-place tone-${tone}">${recordPhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
     <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}">${avatar(name,i)}<small>${escape(reviews[i]?.priority?'Обязательно':reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
@@ -642,7 +658,7 @@ function itinerary() {
       plannedBookings.reduce((sum, booking) => sum + toFils(booking.amount, booking.rate), 0)) : '';
     const entries = dayEntries(date);
     return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel club-day-panel">
-      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${[plan, actual ? 'Траты за день · ' + fils(actual) : ''].filter(Boolean).map(escape).join(' · ')}</p></div><div class="day-head-pills"><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span><span data-weather="${escape(date)}" ${weatherHTML(date)?'':'hidden'}>${weatherHTML(date)}</span></div></div>
+      <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${entries.length} событий</p></div><div class="day-head-pills"><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span><span data-weather="${escape(date)}" ${weatherHTML(date)?'':'hidden'}>${weatherHTML(date)}</span></div></div>
       ${entries.length ? `<ol class="club-timeline">${entries.map(timelineItem).join('')}</ol>` : `<div class="club-empty-day">${iconBadge('calendar')}<div><strong>День для новых впечатлений</strong><small>Добавьте первое событие или место из вишлиста.</small></div></div>`}
       ${button('+ Добавить событие', 'add-menu', 'subtle day-add', actionData('route') + ` data-date="${date}"`)}
     </div></section>`;
@@ -659,7 +675,7 @@ function bookings() {
       const [glyph,tone] = bookingVisual(item);
       const price = item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется';
       const dateTile = (date,time,label) => `<span class="booking-date-tile"><small>${label}</small><strong>${date ? escape(day(date)) : 'Не указано'}</strong>${time ? `<span>${escape(time)}</span>` : ''}</span>`;
-      return `<article class="club-booking tone-${tone}">${placePhoto(item)}<button type="button" class="club-booking-button" data-action="record" ${actionData('bookings',item.id)}>
+      return `<article class="club-booking tone-${tone}">${recordPhoto(item)}<button type="button" class="club-booking-button" data-action="record" ${actionData('bookings',item.id)}>
         <span class="booking-cover">${iconBadge(glyph,tone)}<span class="booking-kind">${escape(item.kind)}</span><span class="booking-cover-art">${icon(glyph)}</span><span class="booking-cover-arrow">${icon('arrow')}</span></span>
         <span class="club-booking-content"><strong class="booking-name">${escape(item.title)}</strong>${item.address ? `<small class="booking-address">${icon('pin')}${escape(item.address)}</small>` : ''}
           <span class="booking-dates">${dateTile(item.date,item.time,item.kind==='Отель'?'Заезд':item.kind==='Авиабилет'?'Вылет':'Начало')}${item.end || item.endTime ? dateTile(item.end,item.endTime,item.kind==='Отель'?'Выезд':item.kind==='Авиабилет'?'Прилёт':'Окончание') : ''}</span>
@@ -692,24 +708,29 @@ function paintGlobalSearch(){
 }
 function allMapMarkers(t) {
   const entries=[];
-  const resolve=(type,item)=>locationOf(item)||(type==='route'&&item.wishId?locationOf(t.wish.find(x=>x.id===item.wishId)||{}):type==='expenses'&&item.routeId?resolve('route',t.route.find(x=>x.id===item.routeId)||{}):null);
-  for(const type of ['bookings','route','wish','expenses','transfers'])for(const item of t[type]){
-    const point=resolve(type,item);if(!point)continue;
-    const food=type!=='bookings'&&foodItem(item);
-    const ref={key:type+':'+item.id,id:item.id,section:type,type:food?'food':type,title:item.title,date:item.date,address:item.address,point,wishId:item.wishId,routeId:item.routeId};
-    // Merge only same named place at almost identical coordinates, or explicit wish/route link.
-    const existing=entries.find(x=>Math.abs(x.point.lat-point.lat)<0.00015&&Math.abs(x.point.lng-point.lng)<0.00015&&(x.title.trim().toLowerCase()===item.title.trim().toLowerCase()||x.refs.some(r=>type==='wish'&&r.wishId===item.id||type==='route'&&item.wishId===r.id&&r.section==='wish'||type==='expenses'&&item.routeId===r.id&&r.section==='route')));
+  for(const type of ['bookings','wish'])for(const item of t[type]){
+    if(type==='bookings'&&item.kind!=='Отель')continue;
+    const point=locationOf(item);if(!point)continue;
+    const food=type==='wish'&&foodItem(item);
+    const ref={key:type+':'+item.id,id:item.id,section:type,type:food?'food':type,title:item.title,date:item.date,address:item.address,point};
+    const existing=entries.find(x=>Math.abs(x.point.lat-point.lat)<0.00015&&Math.abs(x.point.lng-point.lng)<0.00015&&x.title.trim().toLowerCase()===item.title.trim().toLowerCase());
     if(existing)existing.refs.push(ref);else entries.push({...ref,refs:[ref]});
   }return entries;
+}
+function countMapCollection(t){
+  const mapped=allMapMarkers(t);const names=new Set(mapped.map(x=>x.title.trim().toLowerCase()));
+  const unlocated=new Set([...t.wish,...t.bookings.filter(b=>b.kind==='Отель')].filter(x=>!locationOf(x)&&!names.has(x.title.trim().toLowerCase())).map(x=>x.title.trim().toLowerCase()));
+  return mapped.length+unlocated.size;
 }
 function mapMarkers(){const markers=allMapMarkers(trip()).filter(m=>mapFilter==='all'||m.refs.some(r=>r.section===mapFilter||r.type===mapFilter));return mapPreview&&mapFilter==='all'?[...markers,mapPreview]:markers;}
 function mapMarkerByKey(key){return mapMarkers().find(m=>m.key===key||m.refs.some(r=>r.key===key));}
 function mapPage(){
-  const filters=[['all','Все'],['bookings','Отель'],['route','Планы'],['wish','Места'],['food','Еда'],['expenses','Расходы']];
-  const markers=mapMarkers();const linked=new Set(allMapMarkers(trip()).flatMap(m=>m.refs.map(r=>r.key)));const missing=['bookings','route','wish'].flatMap(type=>trip()[type].filter(x=>!linked.has(type+':'+x.id)).map(item=>({type,item})));
+  const filters=[['all','Все'],['bookings','Отель'],['wish','Места']];
+  const markers=mapMarkers();const linked=new Set(allMapMarkers(trip()).flatMap(m=>m.refs.map(r=>r.key)));const missing=['bookings','wish'].flatMap(type=>trip()[type].filter(x=>(type!=='bookings'||x.kind==='Отель')&&!linked.has(type+':'+x.id)).map(item=>({type,item})));
+  const legacy=trip().route.filter(x=>locationOf(x)&&!trip().wish.some(w=>w.id===x.wishId||w.title.trim().toLowerCase()===x.title.trim().toLowerCase()));
   return `<section class="map-world"><div id="trip-map" class="interactive-map"></div>${!navigator.onLine?'<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>':''}
-    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}${button('◎','map-locate','subtle')}</div></div><div class="map-filter-bar">${filters.map(([id,label])=>`<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
-    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list" ${mapFilter==='wish'?'open':''}><summary>${markers.length} точек · список${missing.length?' · без координат: '+missing.length:''}</summary>${mapFilter==='wish'?`<div class="map-wishlist">${trip().wish.map(placeEntry).join('')||'<p class="meta">Вишлист пока пуст.</p>'}${button('Добавить место','add-menu','subtle',actionData('wish'))}</div>`:markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}"><strong>${escape(m.title)}</strong><span>${escape(m.address||labels[m.section])}</span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${mapFilter!=='wish'&&missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
+    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}<button type="button" class="btn subtle" data-action="map-locate" aria-label="Моё местоположение" title="Моё местоположение">${icon('pin')} Я</button></div></div><div class="map-filter-bar">${filters.map(([id,label])=>`<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
+    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list"><summary>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции${missing.length?' · без координат: '+missing.length:''}</summary>${mapFilter==='wish'?`<div class="map-wishlist">${trip().wish.map(placeEntry).join('')||'<p class="meta">Вишлист пока пуст.</p>'}${button('Добавить место','add-menu','subtle',actionData('wish'))}</div>`:markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}"><strong>${escape(m.title)}</strong><span>${escape(m.address||labels[m.section])}</span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${mapFilter!=='bookings'&&legacy.length?`<p class="meta">Места из прежних планов (не на карте):</p>${legacy.map(item=>button('Сохранить '+item.title,'route-to-place','subtle',actionData('route',item.id))).join('')}`:''}${mapFilter!=='wish'&&missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
     </section>`;
 }
 function selectMapMarker(marker, move) {
@@ -717,7 +738,7 @@ function selectMapMarker(marker, move) {
   const details=document.querySelector('#map-marker');if(!details)return;details.hidden=false;
   if(marker.preview){const p=marker.preview;details.innerHTML=`<div class="map-detail-head"><h3>${escape(p.title)}</h3>${button('×','map-dismiss','subtle')}</div>${placePhoto(p)}<p class="meta">${escape(p.address||'')}</p>${button('В вишлист','map-preview-save','primary')}${external(maps(p.location.lat+','+p.location.lng),'В навигаторе')}`;return;}
   const item=trip()[marker.section].find(x=>x.id===marker.id);
-  details.innerHTML=`<div class="map-detail-head"><div>${iconBadge(marker.type==='food'?'food':marker.section==='bookings'?'bed':marker.section==='expenses'?'wallet':'pin')}<h3>${escape(marker.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${placePhoto(item)}${marker.address?`<p class="meta">${escape(marker.address)}</p>`:''}<div class="actions">${marker.refs.map(r=>button(labels[r.section],'record','subtle',actionData(r.section,r.id))).join('')}${button('Спросить AI','record-assistant','subtle',actionData(marker.section,marker.id))}${button('Расход здесь','map-spend','subtle',`data-id="${escape(marker.key)}"`)}${external(maps(marker.point.lat+','+marker.point.lng),'Открыть в навигаторе')}</div>`;
+  details.innerHTML=`<div class="map-detail-head"><div>${iconBadge(marker.type==='food'?'food':marker.section==='bookings'?'bed':marker.section==='expenses'?'wallet':'pin')}<h3>${escape(marker.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${recordPhoto(item)}${marker.address?`<p class="meta">${escape(marker.address)}</p>`:''}<div class="actions">${marker.refs.map(r=>button(labels[r.section],'record','subtle',actionData(r.section,r.id))).join('')}${marker.section==='wish'?button('В планы','plan-place','subtle',actionData('wish',marker.id)):''}${external(maps(marker.point.lat+','+marker.point.lng),'Открыть в навигаторе')}</div>`;hydratePhotos(details);
 }
 function openMapSearch(){
   edit={type:'map-search'};document.querySelector('#editor-title').textContent='Найти место на карте';
@@ -738,7 +759,9 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты, участницы и лимиты', `<p>${escape(settings.names.join(' и '))}</p><p class="meta">${escape(rates.join(' · '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
+    ${panel(iconBadge('transfer','yellow')+'Валюты',`<p>${escape(rateSummary())}</p><p class="meta">${settings.ratesUpdatedAt?'Курс обновлён '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручные курсы поездки'} · ${settings.ratesMode==='auto'?'автообновление включено':'автообновление выключено'} · сохранённые значения доступны офлайн. Старые операции не пересчитываются. <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a> (справочный курс).</p>${currencySwitch()}<div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}${button('Настроить вручную','currency-settings','subtle')}</div>`)}
     ${converterPanel()}
+    ${panel('Версия приложения · v7.4',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -771,13 +794,13 @@ function render() {
       const old = app.querySelector(selector), fresh = next.content.querySelector(selector);
       if(old && fresh) { const wasOpen=old.querySelector('details')?.open; old.replaceWith(fresh); if(wasOpen && fresh.querySelector('details'))fresh.querySelector('details').open=true; }
     }
-    mapView.setMarkers(mapMarkers()); mapView.setView(mapCamera);
+    mapView.setMarkers?.(mapMarkers());hydratePhotos(app);
     if(activePin)selectMapMarker(mapMarkerByKey(activePin),false);
     return;
   }
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
   if (currentPage === 'home' || currentPage === 'route') void loadWeather();
-  paintConverter();
+  paintConverter();hydratePhotos(app);
   app.querySelectorAll('.paid-track [data-paid]').forEach(segment => { segment.style.flexGrow = segment.dataset.paid; });
   if (currentPage === 'map') {
     const markers = mapMarkers();
@@ -829,15 +852,11 @@ const daysFrom = (start, delta) => {
 };
 
 function locationFields(item, type) {
-  const point = locationOf(item);
-  return `<details class="location-picker">
-    <summary>${point ? 'Точка на карте сохранена' : 'Отметить на общей карте'}</summary>
-    ${field('Ссылка на точку', type === 'bookings' ? 'mapUrl' : 'link', type === 'bookings' ? item.mapUrl : item.link, 'url', 'maxlength="1200"')}
-    <div class="interactive-map editor-map"></div>
-    <div class="actions"><span class="meta" data-point-label>${point ? pointLabel(point) : 'Коснись карты, чтобы поставить точку.'}</span>
-      ${button('Убрать точку', 'map-clear', 'subtle')}
-      ${external(maps([item.address, item.title, 'Dubai'].filter(Boolean).join(' ')), 'Найти адрес в Google Maps')}</div>
-  </details>`;
+  const point=locationOf(item);
+  return `<div class="location-settings">${field('Ссылка на точку',type==='bookings'?'mapUrl':'link',type==='bookings'?item.mapUrl:item.link,'url','maxlength="1200"')}
+    <div class="location-summary"><span class="meta" data-point-label>${point?pointLabel(point):'Точка пока не указана'}</span>${button('Убрать точку','map-clear','subtle')}</div>
+    ${button('Найти координаты по названию','geocode-record','subtle')}<div class="geocode-results" aria-live="polite"></div>
+    <details class="location-picker"><summary>Выбрать точку на большой карте</summary><div class="picker-full"><div class="picker-header"><strong>Выбрать точку</strong>${button('Назад','picker-cancel','subtle')}</div><div class="interactive-map editor-map"></div><p class="meta">Передвиньте карту под маркером и подтвердите точку.</p>${button('Подтвердить точку','picker-confirm','primary')}</div></details></div>`;
 }
 
 const pointLabel = point => `Метка · ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
@@ -870,13 +889,13 @@ function createFields(type, item) {
   const names = trip().settings.names;
   if (type === 'settings') {
     const settings = trip().settings;
+    if(item.currencyOnly)return `<p class="meta">Курс указывается в AED за 1 единицу валюты. Существующие операции не пересчитываются.</p>`+pair(...currencies.slice(1).map(currency=>field(`AED за 1 ${currency}`,currency,settings.rates[currency]||'','number','min="0.000001" max="1000" step="any"')));
     return field('Название поездки', 'name', settings.name, 'text', 'required maxlength="80"') +
       pair(field('Начало', 'start', settings.start, 'date'), field('Конец', 'end', settings.end, 'date')) +
       pair(field('Имя первой участницы', 'name0', names[0], 'text', 'required maxlength="45"'),
         field('Имя второй участницы', 'name1', names[1], 'text', 'required maxlength="45"')) +
       field('Общий лимит, AED', 'budget', settings.budget || '', 'number', 'min="0" max="10000000" step="0.01"') +
-      pair(...names.map((name, i) => field(`Личный лимит · ${name}, AED`, 'personal' + i, settings.personal?.[i] || '', 'number', 'min="0" max="10000000" step="0.01"'))) +
-      pair(...currencies.slice(1).map(currency => field(`AED за 1 ${currency}`, currency, settings.rates[currency] || '', 'number', 'min="0.000001" max="1000" step="any"')));
+      pair(...names.map((name, i) => field(`Личный лимит · ${name}, AED`, 'personal' + i, settings.personal?.[i] || '', 'number', 'min="0" max="10000000" step="0.01"'))) ;
   }
   if (type === 'review') {
     const mine = comments(item);
@@ -884,6 +903,7 @@ function createFields(type, item) {
       select('Оценка', 'rating', mine.rating || 0, [[0, 'Без оценки'], ...[1, 2, 3, 4, 5].map(i => [i, `${i} из 5`])]) +
       checkbox('Обязательно посетить','priority',mine.priority)+textarea('Комментарий', 'comment', mine.comment, 1000);
   }
+  if(type==='route'){const retained=(item.files||[]).map(f=>`<input type="hidden" name="keep-${escape(f.id)}" value="1">`).join('');return field('Название','title',item.title,'text','required maxlength="250"')+pair(field('День','date',item.date||today(),'date','required'),field('Время','time',item.time,'time'))+field('Место / адрес','address',item.address,'text','maxlength="250"')+textarea('Заметка','note',item.note,2000)+recordPhoto(item)+retained+`<label class="field">Фото события (одно)<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/heic,image/heif"></label>`+checkbox('Убрать существующее фото','remove-route-photo',!!item.photoHidden);}
   let html = field(type === 'wish' ? 'Название места' : 'Название', 'title', item.title, 'text', 'required maxlength="250"');
   if (type === 'expenses') html = expenseCategories(item.category || 'Другое') + html;
   if (type === 'bookings') {
@@ -901,10 +921,10 @@ function createFields(type, item) {
       checkbox('Место для еды', 'food', item.food ?? isFood(item.title || '')));
   }
   if (['expenses', 'transfers', 'bookings'].includes(type)) html += paymentFields(type, item);
-  if (['route', 'wish', 'bookings'].includes(type)) {
+  if (['wish','bookings'].includes(type)) {
     html += field('Адрес', 'address', item.address, 'text', 'maxlength="250"');
     html += locationFields(item, type);
-  } else if(['expenses','transfers'].includes(type))html+=locationFields(item,type);
+  }
   let details = '';
   if(validPlacePhoto(item.photo))html+=placePhoto(item)+checkbox('Оставить фотографию','keep-photo',true);
   if (type === 'bookings') details += field('Ссылка на бронь', 'link', item.link, 'url', 'maxlength="1200"');
@@ -949,7 +969,7 @@ function openEditor(type, id, preset = {}) {
   pointPicker?.destroy();pointPicker=undefined;
   const item = existing ? (preset.assistantPatch ? {...existing,...preset.assistantPatch} : existing) : preset;
   edit = { type, id, item, original: key === 'settings' ? trip().settings : existing, files: new Map(), point: locationOf(item) };
-  document.querySelector('#editor-title').textContent = type === 'settings' ? 'Настройки поездки'
+  document.querySelector('#editor-title').textContent = type === 'settings' ? (item.currencyOnly?'Курсы валют':'Настройки поездки')
     : type === 'review' ? 'Моё мнение · ' + item.title : labels[type];
   const source = preset.importText ? `<p class="meta">Проверь даты, адрес и сумму перед сохранением. Цену можно добавить позже.</p>
     <details><summary>Исходный текст</summary><pre class="import-original">${escape(preset.importText)}</pre></details>` : '';
@@ -961,13 +981,14 @@ function openEditor(type, id, preset = {}) {
   setBookingLabels();
   const picker = form.querySelector('.location-picker');
   picker?.addEventListener('toggle', () => {
-    if (!picker.open || pointPicker) return;
+    if(!picker.open){pointPicker?.destroy();pointPicker=undefined;return;}
+    if(pointPicker)return;
     pointPicker = mountMap(picker.querySelector('.editor-map'), {
-      selection: edit.point,
-      pick: point => { edit.point = point; picker.querySelector('[data-point-label]').textContent = pointLabel(point); },
+      selection: edit.pickerStart||edit.point,
+      pick: point => { edit.point = point;edit.pointCleared=false;form.querySelector('[data-point-label]').textContent = pointLabel(point); },
     });
   });
-  showEditor();
+  showEditor();hydratePhotos(form);
   if(preset.quick)form.elements.amount?.focus();
   if (preset.showMap && picker) { picker.open = true; picker.scrollIntoView({ block: 'nearest' }); }
 }
@@ -979,19 +1000,22 @@ function showEditor() {
   dialog.scrollTop = 0;
 }
 
+function hotelFacts(item,amount,payment){const tile=(label,date,time)=>`<div><small>${label}</small><strong>${date?escape(day(date)):'Не указано'}</strong>${time?`<span>${escape(time)}</span>`:''}</div>`;return `<section class="hotel-facts"><div class="hotel-kicker">${iconBadge('bed','peach')}<span><small>Наш отель</small><strong>${escape(item.title)}</strong></span></div><div class="hotel-dates">${tile('Заезд',item.date,item.time)}${tile('Выезд',item.end,item.endTime)}</div>${item.address?`<p>${icon('pin')} ${escape(item.address)}</p>`:''}${item.reference?`<p class="meta">Номер брони · ${escape(item.reference)}</p>`:''}<p class="meta">${escape([amount,payment].filter(Boolean).join(' · '))}</p></section>`;}
 function openRecord(type, id) {
   const item = trip()[type]?.find(record => record.id === id);
   if (!item) return notify('Запись уже удалена.');
   edit = { type: 'record' };
+  form.dataset.editorType='record';
   document.querySelector('#editor-title').textContent = item.title;
   const isBooking = type === 'bookings';
   const isPlace = type === 'wish';
   const isRoute = type === 'route';
+  const linkedPlace=isRoute&&trip().wish.find(w=>w.id===item.wishId);
   const when = [day(item.date), item.time, item.end ? day(item.end) : '', item.endTime].filter(Boolean).join(' · ');
   const amount = isBooking && item.amount ? money(item.amount, item.currency) : isBooking
     ? (item.free ? 'Бесплатно' : 'Цена уточняется') : ['expenses','transfers'].includes(type)?money(item.amount,item.currency):totalPrice(item);
   const payment = isBooking && item.paid ? ['Оплачено', day(item.paidDate)].filter(Boolean).join(' · ') : '';
-  const info = [when, amount, payment, item.address, item.reference ? 'Номер ' + item.reference : '',
+  const info = [when, isRoute?'':amount, payment, item.address, item.reference ? 'Номер ' + item.reference : '',
     item.luggage ? 'Багаж: ' + item.luggage : '', item.travel ? 'В дороге ' + item.travel : ''].filter(Boolean);
   const reviews = isPlace ? (item.reviews || []).map((review, i) => review
     ? `<div><strong>${escape(trip().settings.names[i])}</strong>
@@ -1001,18 +1025,17 @@ function openRecord(type, id) {
   const source = item.source || (isPlace ? research(item.title + ' Dubai official ticket price') : '');
   const placed = isPlace && trip().route.some(event => event.wishId === id);
   const extra = (isPlace && !placed ? button('В маршрут', 'plan-place', 'subtle', actionData(type, id)) : '')
-    + button('Спросить AI','record-assistant','subtle',actionData(type,id))
-    + (['wish','bookings','route'].includes(type)?button('Найти фото','record-photo','subtle',actionData(type,id)):'')
+    + (isPlace?button('Спросить AI','record-assistant','subtle',actionData(type,id)):'')
+    + (isPlace?button('Найти фото','record-photo','subtle',actionData(type,id)):'')
     + (isPlace ? button(item.reviews?.[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData(type, id)) : '')
-    + (isRoute && item.price !== 0 && !trip().expenses.some(expense => expense.routeId === id)
-      ? button('Записать оплату', 'route-spend', 'subtle', actionData(type, id)) : '');
-  form.innerHTML = `${placePhoto(item)}<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>
-    ${note(item)}${fileLinks(item.files)}${reviews ? `<div class="reviews">${reviews}</div>` : ''}
-    <div class="actions record-links">${mapLink(type, item)}${extra}${navLink}
-    ${item.address ? external(maps(item.address), 'Google Maps') : ''}${external(source, 'Цена и источник')}</div>
+    + '';
+  form.innerHTML = `${recordPhoto(item)||(!item.photoHidden?recordPhoto(linkedPlace):'')||(isBooking&&item.kind==='Отель'?'<div class="hotel-photo-placeholder">'+iconBadge('bed','peach')+'<span>Фото отеля можно добавить при редактировании</span></div>':'')}${isBooking&&item.kind==='Отель'?hotelFacts(item,amount,payment):`<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>`}
+    ${note(item)}${fileLinks(isBooking||isRoute?(item.files||[]).filter(f=>!isImageFile(f)):item.files)}${reviews ? `<div class="reviews">${reviews}</div>` : ''}
+    <div class="actions record-links">${isBooking||isPlace?mapLink(type,item):''}${extra}${isRoute?'':navLink}
+    ${isPlace&&item.address ? external(maps(item.address), 'Google Maps') : ''}${isPlace?external(source, 'Цена и источник'):''}</div>
     <p class="form-error" role="alert" hidden></p>`
     + editActions(button('Изменить', 'edit', 'primary', actionData(type, id)));
-  showEditor();
+  showEditor();hydratePhotos(form);
 }
 
 function openContextAdd() {
@@ -1260,6 +1283,10 @@ function unchanged(key, id, original, type) {
   return equal(latest,original);
 }
 
+async function compressTripPhoto(file){
+  if(!file.type.startsWith('image/')||(file.size<=maxAttachmentMb*1024*1024&&!/^image\/hei[cf]$/i.test(file.type)))return file;
+  const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();const scale=Math.min(1,1400/Math.max(img.naturalWidth,img.naturalHeight));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.76));if(!blob||blob.size>maxAttachmentMb*1024*1024)throw Error('Фото слишком большое. Выберите более компактный файл.');return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});}catch(e){throw Error('Не удалось уменьшить фото. Выберите JPG или PNG меньшего размера.');}finally{URL.revokeObjectURL(url);}
+}
 async function saveEditor(event) {
   event.preventDefault();
   const submit = form.querySelector('[type=submit]');
@@ -1275,12 +1302,13 @@ async function saveEditor(event) {
   try {
     let update;const newUploads=[];
     if (!unchanged(key, id, original, type)) throw new Error('Эта запись изменилась в другом окне. Откройте её заново.');
-    if (type === 'settings') {
+    if (type === 'settings'&&item.currencyOnly){const rates={AED:1,RUB:numeric('RUB'),USD:numeric('USD')};update=next=>{Object.assign(next.settings,{rates,ratesMode:'manual',ratesUpdatedAt:new Date().toISOString()});};}
+    else if (type === 'settings') {
       const start = text('start');
       const end = text('end') || (start ? daysFrom(start, 3) : '');
       if ((end && !start) || (start && end < start)) throw new Error('Проверьте начало и конец поездки.');
       const settings = { name: text('name'), start, end, names: [text('name0'), text('name1')], budget: numeric('budget'),
-        personal: [numeric('personal0'), numeric('personal1')], rates: { AED: 1, RUB: numeric('RUB'), USD: numeric('USD') } };
+        personal: [numeric('personal0'), numeric('personal1')] };
       update = next => { next.settings = {...next.settings,...settings}; };
     } else if (type === 'review') {
       const review = { verdict: text('verdict'), rating: numeric('rating'), comment: text('comment'), priority:data.has('priority') };
@@ -1305,8 +1333,9 @@ async function saveEditor(event) {
       if(type==='transfers'&&validLocation(draft.point))record.location=draft.point;
       if(['expenses','transfers'].includes(type)&&!draft.pointCleared&&!draft.point){const pt=locationFromLink(text('link'));if(pt)record.location=pt;}
       if (['route', 'wish', 'bookings'].includes(type)) Object.assign(record, fields(['address', 'link']));
+      if(type==='route')record.link=item.link||'';
       if (['route', 'wish', 'bookings'].includes(type)) {
-        if(validPlacePhoto(item.photo)&&data.has('keep-photo')) record.photo=item.photo;
+        if(validPlacePhoto(item.photo)&&(data.has('keep-photo')||type==='route'&&!data.has('remove-route-photo')&&!data.getAll('files').some(f=>f.size))) record.photo=item.photo;
         const mapUrl = type === 'bookings' ? text('mapUrl') : text('link');
         const fromLink = locationFromLink(mapUrl);
         const point = draft.point || (draft.pointCleared ? null : fromLink);
@@ -1317,7 +1346,8 @@ async function saveEditor(event) {
       if (type === 'wish' || type === 'route') record.food = data.has('food');
       if (type === 'wish') Object.assign(record, { area: text('area'), reviews: item.reviews || [null, null] });
       if (type === 'route') {
-        Object.assign(record, fields(['time', 'endTime', 'travel']), { done: !!item.done, wishId: item.wishId || '', share: numeric('share') });
+        Object.assign(record, {time:text('time'),endTime:item.endTime||'',travel:item.travel||'',done:!!item.done,wishId:item.wishId||'',share:item.share??50,price:item.price??null,food:!!item.food,source:item.source||'',checked:item.checked||''});
+        if(record.endTime&&(!record.time||record.endTime<record.time))record.endTime='';
         if (record.endTime && (!record.time || record.endTime < record.time)) throw new Error('Укажите время начала перед окончанием.');
       }
       if (type === 'bookings') {
@@ -1328,8 +1358,11 @@ async function saveEditor(event) {
         if (record.amount && record.free) throw new Error('У бесплатной брони оставьте сумму пустой.');
       }
       if(type==='expenses' && !id){const matches=duplicateExpenses(trip(),record);if(matches.length&&!confirm('Возможный дубль: '+matches.map(x=>x.title+' · '+money(x.amount,x.currency)).join('; ')+'\nСохранить отдельную покупку?'))return;}
-      const inherited = (item.files || []).filter(file => data.has('keep-' + file.id));
-      const selected = data.getAll('files').filter(file => file.size);
+      let selected = data.getAll('files').filter(file => file.size);
+      if(type==='route'||type==='bookings')selected=await Promise.all(selected.map(file=>compressTripPhoto(file)));
+      if(type==='route')record.photoHidden=!!data.has('remove-route-photo')&&!selected.length;
+      const inherited = (item.files || []).filter(file => data.has('keep-' + file.id)&&!(type==='route'&&(selected.length||data.has('remove-route-photo'))&&/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)));
+      if(type==='route'&&selected.length>1)throw Error('Выберите только одно фото');
       if (inherited.length + selected.length > 6 || selected.some(file => file.size > maxAttachmentMb * 1024 * 1024)) {
         throw new Error(`Можно прикрепить до 6 файлов по ${maxAttachmentMb} МБ.`);
       }
@@ -1425,10 +1458,10 @@ form.addEventListener('paste', event => {
   form.elements.image.focus();
 });
 document.querySelector('#close-editor').addEventListener('click', () => {
-  if (!form.querySelector('[type=submit]')?.disabled) dialog.close();
+  const picker=form.querySelector('.location-picker[open]');if(picker){delete edit.pickerStart;picker.open=false;return;}if (!form.querySelector('[type=submit]')?.disabled) dialog.close();
 });
 dialog.addEventListener('cancel', event => {
-  if (form.querySelector('[type=submit]')?.disabled) event.preventDefault();
+  const picker=form.querySelector('.location-picker[open]');if(picker){event.preventDefault();delete edit.pickerStart;picker.open=false;return;}if (form.querySelector('[type=submit]')?.disabled) event.preventDefault();
 });
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
@@ -1516,11 +1549,11 @@ async function actions(event) {
     if(action==='global-search') openGlobalSearch();
     if(action==='search-checklist'){dialog.close();location.hash='profile';setTimeout(()=>document.querySelector('#checklist-form')?.scrollIntoView({block:'center'}),80);return;}
     if(action==='map-search') openMapSearch();
-    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();}return;}
+    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
     if(action==='map-preview-save'){if(mapPreview?.preview){openEditor('wish',undefined,mapPreview.preview);edit.mapPreviewSave=true;}return;}
     if(action==='map-locate'){if(!navigator.geolocation)throw new Error('Геолокация недоступна');navigator.geolocation.getCurrentPosition(p=>{if(page()==='map')mapView?.focus({lat:p.coords.latitude,lng:p.coords.longitude},15);},()=>notify('Не удалось получить местоположение'),{timeout:8000,maximumAge:60000});return;}
     if(action==='checklist-toggle'||action==='checklist-delete'){if(action==='checklist-delete'&&!confirm('Удалить задачу?'))return;await changeTrip(next=>{const item=next.settings.checklist?.[id];if(!item)return;next.settings.checklist={...next.settings.checklist,[id]:action==='checklist-delete'?null:{...item,done:!item.done}};});return;}
-    if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();}return;}
+    if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();mapView?.focus(m.point,15);}return;}
     if(action==='map-spend'){const m=mapMarkerByKey(id);if(m)openEditor('expenses',undefined,{quick:true,date:today(),title:m.title,location:m.point,category:m.type==='food'?'Еда':'Другое'});}
     if(action==='map-dismiss'){activePin='';if(mapPreview){mapPreview=null;render();}else document.querySelector('#map-marker').hidden=true;}
     if(action==='map-filter-chip'){mapFilter=mode;mapPreview=null;activePin='';render();}
@@ -1537,12 +1570,16 @@ async function actions(event) {
       const { type: draftType, data, targetId, patch } = edit.draft;
       openEditor(draftType, targetId, targetId?{assistantPatch:patch}:data);
     }
+    if(action==='geocode-record'){if(!edit||!['wish','bookings'].includes(edit.type))return;if(!navigator.onLine)throw Error('Для поиска координат нужен интернет. Можно выбрать точку вручную.');const draft=edit,query=[form.elements.title?.value,form.elements.address?.value].filter(Boolean).join(' ').trim();if(!query)throw Error('Укажите название или адрес');const output=form.querySelector('.geocode-results');control.disabled=true;output.textContent='Ищем координаты…';try{const result=await api('places','POST',{query,provider:'auto'});if(edit!==draft||!dialog.open)return;draft.locationCandidates=(result.results||[]).filter(p=>validLocation(p.location));output.innerHTML=draft.locationCandidates.length?draft.locationCandidates.slice(0,8).map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${button('Проверить на карте','geocode-candidate','subtle',`data-id="${i}"`)}</article>`).join(''):'<p class="meta">Координаты не найдены. Уточните адрес или выберите точку вручную.</p>';}catch(e){if(edit===draft)output.textContent=e.message||'Поиск недоступен';}return;}
+    if(action==='geocode-candidate'){const p=edit?.locationCandidates?.[Number(id)]?.location;if(!validLocation(p))return;edit.pickerStart=p;const picker=form.querySelector('.location-picker');picker.open=true;pointPicker?.setPoint(p);return;}
+    if(action==='picker-cancel'){delete edit.pickerStart;form.querySelector('.location-picker').open=false;return;}
+    if(action==='picker-confirm'){const p=pointPicker?.getCenter?.();if(!validLocation(p))throw Error('Карта ещё загружается');edit.point=p;edit.pointCleared=false;delete edit.pickerStart;form.querySelector('[data-point-label]').textContent=pointLabel(p);form.querySelector('.location-picker').open=false;return;}
     if (action === 'map-clear') {
       edit.point = null;
       edit.pointCleared = true;
       const link = form.elements[edit.type === 'bookings' ? 'mapUrl' : 'link'];
       if (link && locationFromLink(link.value)) link.value = '';
-      form.querySelector('[data-point-label]').textContent = 'Коснись карты, чтобы поставить точку.';
+      form.querySelector('[data-point-label]').textContent = 'Выберите точку на полноэкранной карте.';
       pointPicker?.setPoint(null);
     }
     if (action === 'map-edit') openEditor(type, id, { showMap: true });
@@ -1551,7 +1588,7 @@ async function actions(event) {
       mapFilter = 'all';
       activePin = type + ':' + id;
       const marker = mapMarkerByKey(activePin);
-      if (page() === 'map' && marker) {mapCamera={center:marker.point,zoom:15};render();}
+      if (page() === 'map' && marker) {mapCamera={center:marker.point,zoom:15};render();mapView?.focus(marker.point,15);}
       else if (marker) { mapCamera = { center: marker.point, zoom: 15 }; location.hash = 'map'; }
     }
     if (action === 'map-pin') selectMapMarker(mapMarkerByKey(id), true);
@@ -1566,6 +1603,11 @@ async function actions(event) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     }
+    if(action==='display-currency'){if(currencies.includes(mode)&&trip().settings.rates[mode]>0){try{localStorage.setItem(displayCurrencyKey,mode);}catch{}render();}return;}
+    if(action==='refresh-rates'){if(!navigator.onLine)throw Error('Нет интернета. Используются сохранённые курсы.');control.disabled=true;if(await refreshRates(true))notify('Курсы обновлены · автообновление включено');return;}
+    if(action==='currency-settings'){openEditor('settings',undefined,{currencyOnly:true});return;}
+    if(action==='disable-auto-rates'){await changeTrip(next=>{next.settings.ratesMode='manual';});notify('Автообновление выключено');return;}
+    if(action==='check-update'){if(!navigator.onLine)throw Error('Для обновления нужен интернет');const reg=await navigator.serviceWorker?.getRegistration();if(!reg)throw Error('Service Worker недоступен');await reg.update();if(reg.installing||reg.waiting){const worker=reg.installing||reg.waiting;notify('Обновление загружается…');await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Обновление ещё загружается. Повторите проверку позже.')),25000);const check=()=>{if(worker.state==='activated'){clearTimeout(timeout);worker.removeEventListener('statechange',check);resolve();}else if(worker.state==='redundant'){clearTimeout(timeout);worker.removeEventListener('statechange',check);reject(Error('Не удалось установить обновление'));}};worker.addEventListener('statechange',check);check();});}if(dialog.open||writes){notify('Обновление готово. Закройте форму и повторите проверку.');return;}location.reload();return;}
     if (action === 'settings') openEditor('settings');
     if (action === 'import') openImport(type, '', date);
     if (action === 'import-back') openImport('route', edit.original, edit.date);
@@ -1580,7 +1622,7 @@ async function actions(event) {
     }
     if (action === 'review') openEditor('review', id);
     if (action === 'route-section') {
-      if(mode==='wish'){mapFilter='wish';activePin='';mapPreview=null;if(page()!=='map')location.hash='map';else render();return;}
+      if(mode==='wish'||mode==='map-all'){mapFilter=mode==='wish'?'wish':'all';activePin='';mapPreview=null;if(page()!=='map')location.hash='map';else render();return;}
       section = 'days';
       if (page() !== 'route') location.hash = 'route';
       else render();
@@ -1588,6 +1630,7 @@ async function actions(event) {
     if (action === 'food-filter') { foodOnly = !foodOnly; render(); }
     if (action === 'expense-mode') { expenseMode = mode; render(); }
     if (action === 'expense-view') { expenseView = mode; render(); }
+    if(action==='route-to-place'){const item=trip().route.find(x=>x.id===id);if(!item)return;openEditor('wish',undefined,{...item,id:undefined,date:'',location:locationOf(item),reviews:[null,null]});return;}
     if (action === 'plan-place') {
       const place = trip().wish.find(item => item.id === id);
       const { title, price, address, link, source, checked, note, files, photo } = place;
@@ -1645,8 +1688,8 @@ async function actions(event) {
       if(offlineKey) await offlineStorage('delete').catch(()=>{});
       try{if(assistantHistoryKey())localStorage.removeItem(assistantHistoryKey());}catch{}
       offlineDoc=null; offlineKey=''; offlineError='';
-      if (cloud) clearSession();
-      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];placeResults=[];mapPreview=null;
+      if (cloud) clearSession();else clearPhotoUrls();
+      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];placeResults=[];mapPreview=null;mapCamera=null;mapFilter='all';activePin='';
       inviteLink = '';
       state = { setup: false };
       history.replaceState(null, '', appRoot.pathname);
@@ -1679,10 +1722,11 @@ async function refresh() {
 
 setInterval(refresh, cloud ? 15_000 : 4000);
 document.addEventListener('visibilitychange', refresh);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void loadWeather(); });
-window.addEventListener('online', () => { paintSync(); void loadWeather(); void syncOffline(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) {void loadWeather();void refreshRates().catch(()=>{});} });
+window.addEventListener('online', () => { paintSync(); void loadWeather(); void syncOffline();void refreshRates().catch(()=>{}); });
 window.addEventListener('offline', paintSync);
-setInterval(() => { if (state?.trip && ['home','route'].includes(page())) void loadWeather(); }, 60000);
+let lastDubaiDate=today();
+setInterval(() => { if (state?.trip && ['home','route'].includes(page())) {const date=today();if(date!==lastDubaiDate&&!dialog.open){lastDubaiDate=date;render();}void loadWeather();void refreshRates().catch(()=>{});} }, 60000);
 try {
   if (!local && !cloud) throw new Error('Для этой копии приложения ещё не задан адрес Yandex Cloud Functions.');
   if(cloud) await initOffline();
@@ -1696,4 +1740,5 @@ try {
 } catch (error) {
   app.innerHTML = `<section class="panel"><h1>Сервер недоступен</h1><p>${escape(error.message)} <a href="./">Обновить страницу</a></p></section>`;
 }
-if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('./sw.js', appRoot)).catch(() => {});
+void refreshRates().catch(()=>{});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('./sw.js', appRoot),{updateViaCache:'none'}).then(reg=>{reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker||!navigator.serviceWorker.controller)return;worker.addEventListener('statechange',()=>{if(worker.state==='activated')notify('Новая версия готова · Профиль → Проверить обновления');});});}).catch(() => {});
