@@ -1,5 +1,5 @@
-import { finances, forecast } from './public/model.mjs';
-import { searchWeb, searchPlaces } from './smart-search.mjs';
+import { finances, forecast, placeName, placeKey } from './public/model.mjs';
+import { searchWeb, searchPlaces, placeWithPhoto, nearbyRestaurants } from './smart-search.mjs';
 import { localAssistant, normalizeAssistantDraft } from './public/assistant-input.mjs';
 
 const schema = {
@@ -44,27 +44,108 @@ export function assistantConfigured() {
   return Boolean(process.env.YANDEX_ASSISTANT_API_KEY && process.env.YANDEX_VISION_FOLDER_ID);
 }
 
-const placeNameKey = value => String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
-const canonicalPlace = value => ({'абудаби':'Abu Dhabi','abudhabi':'Abu Dhabi','дубаймолл':'Dubai Mall','dubaimall':'Dubai Mall'})[placeNameKey(value)] || String(value||'').trim();
 const realPoint = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat)<=90 && Math.abs(p.lng)<=180;
 export async function mapActionDraft(prompt,trip){
   const match=prompt.match(/^\s*(?:отметь|поставь метку|покажи)\s+(.+?)\s+на карте[.!?]?\s*$/iu);
   if(!match||!trip)return null;
-  const title=match[1].trim(),key=placeNameKey(canonicalPlace(title));
-  const existing=['wish','bookings'].flatMap(type=>(trip[type]||[]).filter(x=>(type!=='bookings'||x.kind==='Отель')&&placeNameKey(canonicalPlace(x.title))===key).map(item=>({type,item}))); 
+  const title=match[1].trim(),key=placeKey(title);
+  const existing=['wish','bookings'].flatMap(type=>(trip[type]||[]).filter(x=>(type!=='bookings'||x.kind==='Отель')&&placeKey(x.title)===key).map(item=>({type,item})));
   if(existing.length>1)return {mode:'ai',reply:'Найдено несколько записей с этим названием. Открой нужную запись и выбери точку на карте.'};
-  const query=publicQuery(canonicalPlace(title),trip);
+  const query=publicQuery(placeName(title),trip);
   if(!query)return {mode:'ai',reply:'Укажи публичное название места без личных данных.'};
   let found;
-  try {const result=await searchPlaces(query);found=result.results.find(x=>placeNameKey(canonicalPlace(x.title))===key&&realPoint(x.location));if(!found)return {mode:'places',places:result.results,reply:'Точное место не определено. Выбери подходящий результат; точка ещё не сохранена.'};}
+  try {const result=await searchPlaces(query);found=result.results.find(x=>placeKey(x.title)===key&&realPoint(x.location));if(!found)return {mode:'places',places:result.results,reply:'Точное место не определено. Выбери подходящий результат; точка ещё не сохранена.'};}
   catch {return {mode:'ai',reply:'Не удалось получить координаты. Точка не сохранена; попробуй поиск на карте.'};}
   const patch={location:found.location,...(found.address?{address:found.address}:{})};
   const target=existing[0];
-  const draft=target?{type:target.type,targetId:target.item.id,data:{title:target.item.title,...patch},patch}:{type:'wish',data:{title:found.title,...patch,link:found.link,source:found.source}};
+  const draft=target?{type:target.type,targetId:target.item.id,data:{title:target.item.title,...patch},patch}:{type:'wish',data:{title:found.title,...patch,link:found.link,source:found.source,category:found.category,photo:found.photo}};
   return {mode:'ai',reply:'Координаты найдены. Проверь черновик и сохрани запись, чтобы метка появилась на карте.',drafts:[draft]};
 }
+function placeIntent(prompt, trip) {
+  const match = /^\s*(?:добавь|запланируй|сохрани)\s+(.+?)\s*[.!?]?\s*$/iu.exec(prompt);
+  if (!match) return null;
+  let title = match[1];
+  const itinerary = /\s+в\s+(?:планы|расписание|маршрут)(?:\s|$)/iu.test(title);
+  const collection = /\s+в\s+(?:места(?:\s+к посещению)?|коллекцию|вишлист)\s*$/iu.test(title);
+  const day = /\s+(?:на|во?)\s+(первый|второй|третий|четвёртый|четвертый|[1-9]\d*)\s+день/iu.exec(title);
+  title = title.replace(/\s+в\s+(?:планы|расписание|маршрут)(?:\s.*)?$/iu,'')
+    .replace(/\s+в\s+(?:места(?:\s+к посещению)?|коллекцию|вишлист)\s*$/iu,'')
+    .replace(/\s+(?:на|во?)\s+(?:первый|второй|третий|четвёртый|четвертый|[1-9]\d*)\s+день.*$/iu,'').trim();
+  const known = /^(?:dubai mall|burj khalifa|ferrari world)$/i.test(placeName(title));
+  if (!(itinerary || collection || known) || !title) return null;
+  const number = day ? ({первый:1,второй:2,третий:3,четвёртый:4,четвертый:4}[day[1].toLowerCase()] || Number(day[1])) : 0;
+  if (number > 366) return { error:'Укажи день в пределах поездки.' };
+  let date = '';
+  if (number && trip.settings.start) {
+    date = new Date(Date.parse(trip.settings.start) + (number-1)*86400000).toISOString().slice(0,10);
+    if (trip.settings.end && date > trip.settings.end) return { error:'Этот день выходит за даты поездки. Укажи нужный день.' };
+  }
+  return { title, type: itinerary ? 'route' : 'wish', date };
+}
+function linkedDraft(place, date) {
+  return { type:'route', data:{ title:place.title, address:place.address || '', location:place.location,
+    wishId:place.id, ...(date ? {date} : {}) } };
+}
+function duplicateDraft(place, intent, trip) {
+  if (intent.type !== 'route') return { mode:'ai', reply:'Это место уже есть в коллекции: '+place.title+'.', existingPlaceId:place.id };
+  if (trip.route.some(event => event.wishId === place.id)) {
+    return { mode:'ai', reply:'Это место уже есть в расписании: '+place.title+'.', existingPlaceId:place.id };
+  }
+  return { mode:'ai', reply:'Место уже есть в коллекции. Проверь черновик события.', drafts:[linkedDraft(place,intent.date)] };
+}
+async function resolvePlace(intent, trip) {
+  const query = publicQuery(placeName(intent.title), trip);
+  if (!query) return { mode:'ai', reply:'Укажи публичное название места без личных данных.' };
+  const existing = trip.wish.filter(place => placeKey(place.title) === placeKey(query));
+  if (existing.length === 1) return duplicateDraft(existing[0],intent,trip);
+  if (existing.length > 1) return { mode:'places', reply:'В коллекции несколько совпадений. Выбери нужное.',
+    places:existing, ...(intent.type==='route'?{planDate:intent.date}:{}) };
+  const partial = {mode:'ai', reply:'Координаты подтвердить не удалось. Можно заполнить черновик вручную.',
+    drafts:[{type:intent.type,data:{title:intent.title,...(intent.date?{date:intent.date}:{})}}]};
+  try {
+    const {results}=await searchPlaces(query);
+    const candidates=results.filter(item => realPoint(item.location));
+    const exact=candidates.filter(item => placeKey(item.title)===placeKey(query));
+    const match=exact.length===1 ? exact[0] : null;
+    if (!match) return candidates.length ? {mode:'places', places:candidates,
+      reply:'Выбери нужное место из результатов поиска.', ...(intent.type==='route'?{planDate:intent.date}:{})} : partial;
+    const duplicate=trip.wish.find(place=>placeKey(place.title)===placeKey(match.title));
+    if (duplicate) return duplicateDraft(duplicate,intent,trip);
+    const place=await placeWithPhoto(match);
+    return {mode:'ai',reply:intent.type==='route' ? 'Проверь место. После сохранения откроется черновик события.' : 'Место найдено. Проверь черновик перед сохранением.',
+      drafts:[{type:'wish',data:place,...(intent.type==='route'?{planDate:intent.date}:{})}]};
+  } catch { return partial; }
+}
+async function findRestaurants(trip) {
+  const hotel=trip.bookings.find(item=>item.kind==='Отель' && realPoint(item.location))
+    || trip.bookings.find(item=>item.kind==='Отель');
+  if (!hotel) return {mode:'places',reply:'Добавь бронь отеля или назови район для поиска.'};
+  let point=hotel.location;
+  try {
+    if (!realPoint(point)) {
+      const query=publicQuery(hotel.title.split(',')[0],trip);
+      if (query) {
+        const {results}=await searchPlaces(query);
+        const exact=results.filter(item=>placeKey(item.title)===placeKey(query)&&realPoint(item.location));
+        if(exact.length===1) point=exact[0].location;
+      }
+    }
+    if (!realPoint(point)) return {mode:'places',reply:'Укажи точку отеля на карте, чтобы искать рестораны рядом с ним.'};
+    const {results}=await nearbyRestaurants(point);
+    return {mode:'places',places:results,reply:results.length?'Рестораны в радиусе 2 км от отеля.':'Рядом с отелем не найдено ресторанов.'};
+  } catch (error) {
+    return {mode:'places',reply:error.status===503?error.message:'Географический провайдер не ответил. Рестораны рядом с отелем пока не найдены.'};
+  }
+}
 export async function makeDraft(prompt, date, trip, slot, options={}) {
-  if(options.mode==='auto'){const mapDraft=await mapActionDraft(prompt,trip);if(mapDraft)return mapDraft;}
+  if (options.mode === 'auto' && trip) {
+    if (/(?:найди|поищи|подбери|посоветуй).*ресторан.*(?:рядом|возле|около).*отел/iu.test(prompt)) return findRestaurants(trip);
+    const intent = placeIntent(prompt,trip);
+    if (intent?.error) return {mode:'ai',reply:intent.error};
+    if (intent) return resolvePlace(intent,trip);
+    const mapDraft = await mapActionDraft(prompt,trip);
+    if (mapDraft) return mapDraft;
+  }
   if(options.mode==='auto'&&!assistantConfigured()&&fallbackMode(prompt)!=='trip')return {mode:'quick',reply:'Автоматический внешний поиск недоступен без настроенного AI. Поиск по местам доступен на карте.'};
   if(options.mode==='places'){const result=await searchPlaces(prompt);return {mode:'places',reply:result.provider,places:result.results};}
   if(options.mode==='web') {
@@ -108,7 +189,15 @@ export async function makeDraft(prompt, date, trip, slot, options={}) {
     if (typeof content !== 'string') throw failure(502, 'ИИ не вернул черновик. Попробуй сформулировать запрос короче.');
     const value=JSON.parse(content);
     if(auto&&Array.isArray(value.drafts)){
-      const checked=value.drafts.slice(0,4).map(v=>validateDraft(v,date,trip));const drafts=checked.filter(d=>d.type&&d.data);const reply=[String(value.reply||'').slice(0,6000),...checked.filter(d=>!d.type&&d.reply).map(d=>d.reply)].filter(Boolean).join('\n').slice(0,8000);
+      const checked=value.drafts.slice(0,4).map(v=>validateDraft(v,date,trip));
+      const drafts=checked.filter(d=>d.type&&d.data);
+      const geographic=drafts.length===1 && !drafts[0].targetId && (
+        drafts[0].type==='wish' || (drafts[0].type==='route' && value.searchTool==='places'));
+      if (geographic) return resolvePlace({title:drafts[0].data.title,type:drafts[0].type,date:drafts[0].data.date || ''},trip);
+      for (const draft of drafts) {
+        if (draft.type==='wish' && !draft.targetId) delete draft.data.address;
+      }
+      const reply=[String(value.reply||'').slice(0,6000),...checked.filter(d=>!d.type&&d.reply).map(d=>d.reply)].filter(Boolean).join('\n').slice(0,8000);
       if(value.searchTool==='places'||value.searchTool==='web'){
         const query=publicQuery(value.searchQuery,trip);
         if(!query)return {mode:'ai',reply:'Для внешнего поиска нужен публичный запрос без личных данных. Уточни название места или тему.',drafts};

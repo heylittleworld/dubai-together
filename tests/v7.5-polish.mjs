@@ -28,7 +28,7 @@ assert(read('sw.js').includes('cache.add(new Request(url,{cache:\'reload\'})).ca
 assert(read('install-map-engine.ps1').includes('leaflet@1.9.4'));
 assert(read('prepare-cloud.mjs').includes("['leaflet.js','leaflet.css','LEAFLET-LICENSE.txt']"));
 assert(read('public/app.mjs').replace(/\.mjs(['"])/g,'.js$1')===app);
-assert(read('public/map.mjs')===map);assert(read('public/styles.css')===css);
+assert(read('public/map.mjs').replace(/\.mjs(['\"])/g,'.js$1')===map);assert(read('public/styles.css')===css);
 console.log('PASS v7.5 dashboard/expense separation, isolated settings updates, rounded card and settlement styles, Leaflet loader and cache, mirrored frontend');
 
 if(process.argv.includes('--verify-assets')){

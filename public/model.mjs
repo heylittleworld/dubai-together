@@ -1,3 +1,18 @@
+const poiAliases = {
+  'абу даби': 'Abu Dhabi', 'дубай молл': 'Dubai Mall', 'бурдж халифа': 'Burj Khalifa',
+  'бурдж халифу': 'Burj Khalifa', 'музей будущего': 'Museum of the Future', 'дубай марина': 'Dubai Marina',
+  'феррари парк': 'Ferrari World', 'парк феррари': 'Ferrari World', 'феррари ворлд': 'Ferrari World',
+  'ferrari world abu dhabi': 'Ferrari World',
+};
+export function placeName(value) {
+  const title = String(value || '').trim();
+  const key = title.toLowerCase().replace(/[-–]+/g,' ').replace(/\s+/g,' ');
+  return Object.hasOwn(poiAliases,key) ? poiAliases[key] : title;
+}
+export function placeKey(value) {
+  return placeName(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+}
+
 export const currencies = ['AED', 'RUB', 'USD'];
 export const placeCategories = ['shopping', 'landmark', 'restaurant', 'cafe', 'viewpoint', 'beach', 'museum', 'entertainment', 'park', 'photo', 'transport', 'wellness', 'hotel', 'favorite', 'other'];
 export const validPlaceCategory = value => placeCategories.includes(value);

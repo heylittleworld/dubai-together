@@ -154,7 +154,7 @@ async function auth(req, res, action) {
 async function request(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://tile.openstreetmap.org https://tile.openstreetmap.de https://upload.wikimedia.org https://cdn.jsdelivr.net; connect-src 'self' https://api.open-meteo.com https://open.er-api.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://tile.openstreetmap.org https://tile.openstreetmap.de https://tile.tracestrack.com https://upload.wikimedia.org https://cdn.jsdelivr.net; connect-src 'self' https://api.open-meteo.com https://open.er-api.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const authority = req.headers.host?.toLowerCase() || '';
   if (!localAuthority.test(authority) && authority !== publicHost) {
     throw problem(403, 'Этот адрес не настроен для поездки.');

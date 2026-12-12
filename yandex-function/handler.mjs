@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { initialTrip, validTrip, fileIds, foreignReviewChanged } from '../public/model.mjs';
 import { recognizeImage } from '../vision.mjs';
 import { assistantConfigured, makeDraft } from '../assistant-ai.mjs';
-import { filesExist, pruneLimits, readFile, readState, saveFile, takeLimit, writeState } from './supabase.mjs';
+import { filesExist, pruneLimits, readFile, readState, saveFile, takeLimit, takePlaceLimit, writeState } from './supabase.mjs';
 
 const newState = () => ({ trip: structuredClone(initialTrip), rev: 0, accounts: [], sessions: [], invitation: null });
 const token = () => randomBytes(32).toString('base64url');
@@ -108,7 +108,7 @@ async function routeRequest(event, headers, method) {
     ? expose(state, active.slot) : { setup: state.accounts.length === 0, setupCodeRequired: true });
   if (!active) throw failure(401, 'Войдите в поездку.');
   if (method === 'GET' && route === 'trip') return json(expose(state, active.slot));
-  if (method === 'POST' && route === 'places') { const {query,provider}=requestJson(event,headers); if(typeof query!=='string'||!query.trim()||query.length>200) throw failure(400,'Введите название места.'); if(!await takeLimit('places:'+active.slot,30,3600)) throw failure(429,'Лимит поиска мест.'); return json(await searchPlaces(query.trim(),provider)); }
+  if (method === 'POST' && route === 'places') { const {query,provider}=requestJson(event,headers); if(typeof query!=='string'||!query.trim()||query.length>200) throw failure(400,'Введите название места.'); if(!await takePlaceLimit(active.slot)) throw failure(429,'Лимит поиска мест.'); return json(await searchPlaces(query.trim(),provider)); }
   if (method === 'POST' && route === 'assistant') {
     const { prompt, mode, context, history } = requestJson(event, headers, 12000);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw failure(400, 'Опиши задачу в 1000 символах или короче.');
@@ -183,7 +183,7 @@ export async function handle(event) {
   const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]));
   const allowedOrigin = process.env.DUBAI_APP_ORIGIN;
   const originOK = allowedOrigin && headers.origin === allowedOrigin;
-  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin' };
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.8' };
   if (originOK) baseHeaders['Access-Control-Allow-Origin'] = allowedOrigin;
   try {
     if (!originOK) throw failure(403, 'Адрес приложения не разрешён.');
@@ -197,7 +197,7 @@ export async function handle(event) {
     const response = await routeRequest(event, headers, method);
     return { ...response, headers: { ...baseHeaders, ...response.headers } };
   } catch (error) {
-    if (!error.status || error.status >= 500) console.error('Dubai Together API failure', {route: ['session','trip','assistant','places','attachments','recognize','login','invite','setup','join','logout'].includes(event.queryStringParameters?.route) ? event.queryStringParameters.route : 'other', status: error.status || 500, kind: error.name});
+    if (!error.status || error.status >= 500) console.error('Dubai Together API failure', {route: ['session','trip','assistant','places','attachments','recognize','login','invite','setup','join','logout'].includes(event.queryStringParameters?.route) ? event.queryStringParameters.route : 'other', status: error.status || 500, kind: error.name, operation: error.operation, dbCode: error.dbCode, upstreamStatus: error.upstreamStatus});
     const response = json({ error: error.status ? error.message : 'Ошибка сервера.' }, error.status || 500);
     return { ...response, headers: { ...baseHeaders, ...response.headers } };
   }

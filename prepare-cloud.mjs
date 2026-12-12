@@ -13,6 +13,8 @@ const root = import.meta.dirname;
 const output = join(root, 'dist');
 const pages = join(output, 'pages');
 if(!serverOnly){
+const tileKey = process.env.DUBAI_MAP_BROWSER_KEY || '';
+if (tileKey && !/^[A-Za-z0-9._~-]{6,160}$/.test(tileKey)) throw new Error('Некорректный публичный ключ растровых тайлов.');
 await mkdir(join(pages, 'vendor'), { recursive: true });
 await Promise.all(['leaflet.js','leaflet.css','LEAFLET-LICENSE.txt'].map(file=>copyFile(join(root,'public','vendor',file),join(pages,'vendor',file))));
 await cp(join(root,'public','vendor','images'),join(pages,'vendor','images'),{recursive:true});
@@ -24,7 +26,7 @@ for (const file of ['index.html', 'sw.js', 'app.mjs', 'model.mjs', 'import.mjs',
   await writeFile(join(pages, file.replace(/\.mjs$/, '.js')), content.replace(/\b(app|model|import|config|map|assistant-input)\.mjs\b/g, '$1.js'));
 }
 await writeFile(join(pages, '.nojekyll'), '');
-await writeFile(join(pages, 'config.js'), `export const cloudFunctionUrl = ${JSON.stringify(endpoint?.href || '')};\n`);
+await writeFile(join(pages, 'config.js'), `export const cloudFunctionUrl = ${JSON.stringify(endpoint?.href || '')};\nexport const tracestrackTileKey = ${JSON.stringify(tileKey)};\n`);
 }
 
 // Each module keeps its own scope. The editor build uses only Node's built-ins and these named imports.

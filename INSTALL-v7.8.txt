@@ -1,0 +1,50 @@
+
+Dubai Together v7.8 · публикация
+
+1. Сначала обновите существующую функцию dubai-together-api в Yandex Cloud.
+   Редактор → Редактор кода → index.js. Вставьте содержимое dist/yandex-function/index.js.
+   Точка входа index.handler. Сохраните текущие Lockbox-привязки, переменные и сервисный аккаунт.
+   Проверьте поиском Dubai Mall после появления новой версии функции.
+   Проверка версии без входа:
+   curl.exe -sS -D - -o NUL -H 'Origin: https://heylittleworld.github.io' 'https://functions.yandexcloud.net/d4evso4itdtaecbnlja9?route=session'
+   Ожидается HTTP 200 и X-Dubai-Release: 7.8.
+
+2. Supabase для v7.8 менять не требуется. Старая shared RPC использует общий лимит с помощником.
+   Для проверки, применялось ли исправление отдельных лимитов, можно выполнить в SQL Editor:
+   select coalesce(strpos(pg_get_functiondef(to_regprocedure('public.dubai_together_shared(text,text,jsonb)')), '(ocr|assistant|files|places):') > 0, false) as places_allowed;
+   Если false и нужен отдельный счётчик, можно отдельно применить уже существующий fix-v7.1-supabase.sql.
+   Этот файл меняет только список допустимых лимитов. Исходную схему базы запускать не нужно.
+
+3. Затем опубликуйте уже собранный frontend. В одном окне PowerShell:
+   Set-Location 'D:\Personal\pet_projects\dubai-together'
+   if ((git branch --show-current) -ne 'main') { throw 'Ожидалась ветка main.' }
+   $release = @(
+     'app.js', 'map.js', 'model.js', 'config.js', 'styles.css', 'sw.js',
+     'public/app.mjs', 'public/map.mjs', 'public/model.mjs', 'public/config.mjs', 'public/styles.css', 'public/sw.js',
+     'assistant-ai.mjs', 'smart-search.mjs', 'yandex-function/handler.mjs', 'yandex-function/supabase.mjs',
+     'server.mjs', 'prepare-cloud.mjs', 'tests/v7.5-polish.mjs', 'tests/v7.8-search.mjs', 'INSTALL-v7.8.txt'
+   )
+   git add -- $release
+   if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить файлы релиза.' }
+   git diff --cached --stat -- $release
+   git commit --only -m "v7.8 Fix place search and complete trip release" -- $release
+   if ($LASTEXITCODE -ne 0) { throw 'Коммит не создан.' }
+   git push origin main
+
+4. Дождитесь публикации в GitHub Actions. На iPhone откройте профиль → Проверить обновления.
+   Закройте и снова откройте PWA. В профиле должна отобразиться v7.8. Поиск Dubai Mall,
+   черновик Ferrari World и миниатюры лучше проверить перед отправкой приглашения.
+   Очистка данных приложения и повторный вход для обновления не требуются.
+
+Опционально · английская подложка
+   В https://console.tracestrack.com/login создайте ключ растровых тайлов для некоммерческого использования.
+   Ограничьте HTTP Referer доменом https://heylittleworld.github.io, если консоль предлагает список доменов.
+   Это отдельный браузерный ключ. Ключи Geoapify, Supabase и Lockbox для этого не используются.
+   Перед git add проверьте реальные тайлы со своим ключом и соберите публичный config.js:
+   $env:DUBAI_MAP_BROWSER_KEY = Read-Host 'Публичный ключ Tracestrack'
+   node prepare-cloud.mjs 'https://functions.yandexcloud.net/d4evso4itdtaecbnlja9'
+   if ($LASTEXITCODE -ne 0) { throw 'Сборка не прошла.' }
+   Copy-Item -LiteralPath 'dist/pages/config.js' -Destination 'config.js' -Force
+   Remove-Item Env:DUBAI_MAP_BROWSER_KEY
+   При ошибке основного источника карта возвращается на OpenStreetMap DE, затем на обычный OpenStreetMap.
+

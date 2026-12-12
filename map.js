@@ -1,3 +1,5 @@
+import { tracestrackTileKey } from './config.js';
+
 const limit=85.051128;
 const dubai={lat:25.198,lng:55.271};
 const colors={bookings:'#a67444',route:'#7954ad',wish:'#42816a',food:'#ad527a',expenses:'#ad527a',transfers:'#a68232',selected:'#7954ad'};
@@ -70,17 +72,25 @@ export function mountMap(root,{markers=[],selection,view,pick,onMarker,onView,on
     }
   }
 
-  function reloadTiles(fallback = false) {
+  function reloadTiles(layerIndex = 0) {
     if (!map) return;
     tileLoaded = 0;
     errors = 0;
     show('Загружаем карту…');
     tiles?.remove();
     const source = rasterStyle().sources.osm;
-    const url = fallback ? source.tiles[0] : 'https://tile.openstreetmap.de/{z}/{x}/{y}.png';
+    const providers = [
+      ...(tracestrackTileKey ? [[
+        'https://tile.tracestrack.com/en/{z}/{x}/{y}@1x.webp?key=' + encodeURIComponent(tracestrackTileKey),
+        ' · <a href="https://www.tracestrack.com/">Tracestrack</a>',
+      ]] : []),
+      ['https://tile.openstreetmap.de/{z}/{x}/{y}.png', ' · <a href="https://www.openstreetmap.de/">OSM DE</a>'],
+      [source.tiles[0], ''],
+    ];
+    const [url, provider] = providers[layerIndex];
     tiles = lib.tileLayer(url, {
       maxNativeZoom: source.maxzoom, maxZoom: 19, keepBuffer: 2, updateWhenIdle: true,
-      attribution: source.attribution + (fallback ? '' : ' · <a href="https://www.openstreetmap.de/">OSM DE</a>'),
+      attribution: source.attribution + provider,
       referrerPolicy: 'strict-origin-when-cross-origin',
     });
     tiles.on('loading', () => { tileLoaded = 0; errors = 0; });
@@ -90,8 +100,8 @@ export function mountMap(root,{markers=[],selection,view,pick,onMarker,onView,on
     });
     tiles.on('load', () => {
       if (tileLoaded) show('');
-      else if (errors && !fallback) {
-        queueMicrotask(() => { if (!dead && !tileLoaded) reloadTiles(true); });
+      else if (errors && layerIndex+1 < providers.length) {
+        queueMicrotask(() => { if (!dead && !tileLoaded) reloadTiles(layerIndex+1); });
       } else if (errors) show('Подложка недоступна.', true);
     });
     tiles.addTo(map);

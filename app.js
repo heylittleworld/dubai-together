@@ -1,4 +1,4 @@
-import { placeCategories, validPlaceCategory, categories, currencies, finances, forecast, toFils, validTrip, validPlacePhoto } from './model.js';
+import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, forecast, toFils, validTrip, validPlacePhoto } from './model.js';
 import { bookingDraft, isFood, planDraft } from './import.js';
 import { cloudFunctionUrl } from './config.js';
 import { locationFromLink, mountMap, validLocation } from './map.js';
@@ -147,6 +147,8 @@ let assistantHistory=[];
 let mapPreview=null;
 let assistantBatch=null;
 let assistantRecentPlaces=[];
+let assistantRequest, assistantResult, assistantFailure;
+let assistantText = '';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`;
 const displayCurrencyKey = 'dubai-together-display-currency:' + appRoot.pathname;
@@ -266,11 +268,58 @@ async function normalizePhotoBlob(blob) {
 }
 
 let photoUrls = new Map();
+const placeThumbnails = new Map();
+const thumbnailObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) if (isIntersecting) {
+    thumbnailObserver.unobserve(target);
+    void showPlaceThumbnail(target.querySelector('img[data-thumbnail-ids]'));
+  }
+}, { rootMargin:'65px' }) : null;
+
+async function showPlaceThumbnail(img) {
+  if (!img?.isConnected) return;
+  const ids = JSON.parse(img.dataset.thumbnailIds);
+  for (const id of ids) {
+    if (!placeThumbnails.has(id)) {
+      placeThumbnails.set(id, (async () => {
+        const original = new Image();
+        original.src = await photoUrl(id);
+        await original.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 112;
+        const size = Math.min(original.naturalWidth,original.naturalHeight);
+        canvas.getContext('2d').drawImage(original,(original.naturalWidth-size)/2,(original.naturalHeight-size)/2,size,size,0,0,112,112);
+        const thumb = await new Promise(resolve => canvas.toBlob(resolve,'image/jpeg',.80));
+        if (!thumb) throw Error('Миниатюра недоступна');
+        return URL.createObjectURL(thumb);
+      })().catch(error => { placeThumbnails.delete(id); throw error; }));
+    }
+    try {
+      const url = await placeThumbnails.get(id);
+      if (!img.isConnected) return;
+      img.src = url;
+      await img.decode();
+      img.hidden = false;
+      img.parentElement.classList.add('has-thumbnail');
+      return;
+    } catch { /* Keep the category icon if no original is available. */ }
+  }
+}
+
+function hydratePlaceThumbnails(root) {
+  for (const img of root.querySelectorAll('img[data-thumbnail-ids]')) {
+    if (thumbnailObserver) thumbnailObserver.observe(img.parentElement);
+    else void showPlaceThumbnail(img);
+  }
+}
 let photoPending = new Map();
 function clearPhotoUrls() {
   for (const url of photoUrls.values()) URL.revokeObjectURL(url);
   photoUrls.clear();
   photoPending.clear();
+  for (const thumbnail of placeThumbnails.values()) thumbnail.then(URL.revokeObjectURL, () => {});
+  placeThumbnails.clear();
+  thumbnailObserver?.disconnect();
 }
 
 async function photoUrl(id) {
@@ -1002,7 +1051,9 @@ function mapCollection() {
 
 function mapCollectionRow(type, item, key = type + ':' + item.id) {
   const visual = type === 'wish' ? placeBadge(item) : iconBadge('bed', 'peach');
-  return `<button type="button" class="map-place" data-action="map-pin" data-id="${escape(key)}">${visual}
+  const files = (item.files || []).filter(isImageFile).reverse();
+  return `<button type="button" class="map-place" data-action="map-pin" data-id="${escape(key)}">
+    <span class="map-collection-visual">${files.length ? `<img data-thumbnail-ids="${escape(JSON.stringify(files.map(file=>file.id)))}" alt="" hidden>` : ''}${visual}</span>
     <span><strong>${escape(item.title)}</strong><small>${escape(item.address || (type === 'wish' ? placeLabel(item) : labels[type]))}</small></span></button>`;
 }
 
@@ -1060,7 +1111,9 @@ function paintMapSheet(focus = false) {
   if (!selected) activePin = '';
   sheet.dataset.view = selected ? 'place' : 'collection';
   if (!selected) {
+    thumbnailObserver?.disconnect();
     sheet.innerHTML = mapCollectionBody();
+    if (mapCollectionOpen) hydratePlaceThumbnails(sheet);
     if (focus) sheet.querySelector('.map-sheet-toggle')?.focus({ preventScroll: true });
     return;
   }
@@ -1075,6 +1128,7 @@ function paintMapSheet(focus = false) {
       ${button('Открыть бронь','record','subtle',actionData('bookings',item.id))}
       ${selected.point ? external(maps(selected.point.lat+','+selected.point.lng),'В навигаторе')
         : button('Отметить на карте','map-edit','subtle',actionData('bookings',item.id))}</div>`;
+  thumbnailObserver?.disconnect();
   sheet.innerHTML = `<div class="map-selection-head">
       <button type="button" class="icon-button" data-action="map-dismiss" aria-label="Назад к коллекции">${icon('arrow')}</button>
       ${isPlace ? placeBadge(item) : iconBadge('bed','peach')}
@@ -1161,7 +1215,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.7.1',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.8',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -1455,7 +1509,7 @@ function openRecord(type, id) {
 
 function openContextAdd() {
   const current = page();
-  if (current === 'expenses') return openEditor('expenses', undefined, {quick:true,date:today()});
+  if (current === 'expenses') return openEditor('expenses', undefined, {date:today()});
   if (current === 'map') return openEditor('wish', undefined, {showMap:true});
   if (current === 'bookings') return openAddMenu('bookings');
   if (current === 'route' && section === 'wish') return openEditor('wish', undefined, { food: foodOnly });
@@ -1481,10 +1535,31 @@ function openAddMenu(type, date = '') {
   const data = actionData(type) + ` data-date="${date}"`;
   const items = type
     ? button('Вручную', 'edit', 'primary', data) + button('Из документа', 'import', 'subtle', data)+(type==='route'?button('Из вишлиста','wish-picker','subtle',`data-date="${escape(date)}"`):'')
-    : button('Быстрый расход', 'quick-expense', 'primary') + button('Расход с деталями', 'edit', 'subtle', actionData('expenses')) + button('План', 'add-menu', 'subtle', actionData('route') + ` data-date="${selectedDay}"`)
+    : button('Расход', 'edit', 'primary', actionData('expenses')) + button('План', 'add-menu', 'subtle', actionData('route') + ` data-date="${selectedDay}"`)
       + button('Бронь', 'add-menu', 'subtle', actionData('bookings')) + button('Место', 'edit', 'subtle', actionData('wish'));
   form.innerHTML = `<div class="add-options">${items}</div>`;
   showEditor();
+}
+
+function savedPlace(title) {
+  const key = placeKey(title);
+  return key ? trip().wish.find(item => placeKey(item.title) === key) : undefined;
+}
+
+function openFoundPlace(found, { planDate, fromMap = false } = {}) {
+  const existing = savedPlace(found.title);
+  if (existing) {
+    if (planDate === undefined) { openRecord('wish',existing.id); return; }
+    if (trip().route.some(event => event.wishId === existing.id)) {
+      notify('Это место уже есть в расписании.'); return;
+    }
+    openEditor('route',undefined,{...existing,id:undefined,wishId:existing.id,date:planDate||selectedDay||trip().settings.start||today()});
+    return;
+  }
+  openEditor('wish',undefined,found);
+  edit.mapPreviewSave = fromMap;
+  edit.planAfterSave = planDate !== undefined;
+  edit.linkedPlanDate = planDate;
 }
 
 function assistantHistoryKey(){return offlineKey?'dubai-assistant:'+offlineKey:'';}
@@ -1523,60 +1598,106 @@ function assistantPayload(prompt,context,recentPlaces,history){
 }
 function chatRows(rows){return rows.map(x=>`<div class="chat-${x.role==='user'?'user':'assistant'}">${x.role==='user'?escape(x.content):chatMarkup(x.content)}</div>`).join('');}
 function scrollChat(){const log=form.querySelector('.assistant-log');if(log)requestAnimationFrame(()=>{log.scrollTop=log.scrollHeight;});}
+function assistantDraftButtons() {
+  const drafts=assistantBatch?.drafts;
+  return drafts?.length ? `<div class="assistant-batch"><strong>Черновики · проверяй по одному</strong>
+    ${drafts.map((d,i)=>`<article class="smart-result"><strong>${escape(d.data.title)}</strong>
+      <small>${escape([labels[d.type],validPlaceCategory(d.data.category)?placeLabel(d.data):'',validLocation(d.data.location)?pointLabel(d.data.location):''].filter(Boolean).join(' · '))}</small>
+      ${button('Проверить','assistant-batch-review','subtle',`data-id="${i}"`)}</article>`).join('')}
+    ${button('Очистить черновики','assistant-batch-clear','subtle')}</div>` : '';
+}
+
+function paintAssistant() {
+  if (!dialog.open || edit?.type !== 'assistant') return;
+  const result = assistantResult;
+  const answer = form.querySelector('#assistant-answer');
+  const submit = form.querySelector('.chat-send');
+  submit.disabled = Boolean(assistantRequest);
+  submit.textContent = assistantRequest ? '…' : '↑';
+  form.querySelector('.assistant-history').innerHTML = chatRows(result ? assistantHistory.slice(0,-1) : assistantHistory);
+  answer.hidden = false;
+  if (assistantRequest) answer.innerHTML = '<p role="status">Готовлю ответ…</p>';
+  else if (assistantFailure) answer.innerHTML = `<p>${escape(assistantFailure.message)}</p>
+    ${button('Повторить отправку','assistant-retry','subtle')}${assistantDraftButtons()}`;
+  else if (!result) {
+    answer.innerHTML = assistantDraftButtons();
+    answer.hidden = !answer.innerHTML;
+  } else {
+    const stale = pendingOffline() ? '<p class="meta">Есть локальные изменения, которых ещё нет на сервере.</p>' : '';
+    const draft = edit.draft;
+    answer.innerHTML = stale + chatMarkup(result.reply || (draft ? draft.data.title : 'Уточни, какую запись нужно добавить.'));
+    if(draft) answer.innerHTML += `<strong>${escape(draft.data.title)}</strong>${button(draft.targetId?'Проверить изменения':'Проверить и сохранить','assistant-review','primary')}`;
+    if (result.places?.length) answer.innerHTML += `<div class="smart-sources">${result.places.map((p,i)=>`<article class="smart-result">
+      ${placePhoto(p)}<strong>${escape(p.title)}</strong><small>${escape(p.address||p.note||'')}</small>${external(p.link,'Источник')}
+      ${button(result.planDate !== undefined ? 'В планы' : 'В коллекцию','assistant-place-result','subtle',`data-id="${i}"`)}</article>`).join('')}</div>`;
+    if (result.existingPlaceId) answer.innerHTML += button('Открыть место','record','subtle',actionData('wish',result.existingPlaceId));
+    if (result.sources?.length) answer.innerHTML += `<div class="smart-sources">${result.sources.map((x,i)=>`<article class="smart-result">
+      ${external(x.url,(i+1)+'. '+x.title)}<small>${escape(x.snippet||'')}</small></article>`).join('')}</div>`;
+    answer.innerHTML += assistantDraftButtons();
+  }
+  scrollChat();
+}
+
 function openAssistant(type = '', recordId='') {
   assistantHistory=loadAssistantHistory();
   edit = { type: 'assistant', context: {page:page(),day:selectedDay,...(recordId?{recordType:type,recordId}:{})} };
+  if (assistantResult?.type && assistantResult.data) edit.draft = enrichAssistantDraft(assistantResult);
   document.querySelector('#editor-title').textContent = 'Помощник';
   form.dataset.editorType='assistant';
-  form.innerHTML = `<div class="assistant-toolbar">${button('Очистить историю','assistant-clear-history','subtle')}</div><div class="assistant-log" role="log" aria-live="polite">
-    ${assistantBatch?.drafts.length?`<div class="assistant-batch"><strong>Осталось проверить: ${assistantBatch.drafts.length}</strong>${assistantBatch.drafts.map((d,i)=>`<article class="smart-result"><strong>${escape(d.data.title)}</strong><small>${escape(labels[d.type])}</small>${button('Проверить','assistant-batch-review','subtle',`data-id="${i}"`)}</article>`).join('')}${button('Очистить черновики','assistant-batch-clear','subtle')}</div>`:''}
-    <div class="assistant-history">${chatRows(assistantHistory)}</div><div id="assistant-answer" class="assistant-answer" hidden></div><p class="form-error" role="alert" hidden></p></div>
-    <div class="assistant-composer"><textarea name="prompt" rows="2" maxlength="1000" required placeholder="Напиши сообщение…" aria-label="Сообщение"></textarea><button class="btn primary chat-send" type="submit" aria-label="Отправить">↑</button></div>`;
-  showEditor();scrollChat();
+  form.innerHTML = `<div class="assistant-toolbar">${button('Очистить историю','assistant-clear-history','subtle')}</div>
+    <div class="assistant-log" role="log" aria-live="polite">
+      <div class="assistant-history"></div><div id="assistant-answer" class="assistant-answer" hidden></div></div>
+    <div class="assistant-composer"><textarea name="prompt" rows="2" maxlength="1000" required placeholder="Напиши сообщение…" aria-label="Сообщение">${escape(assistantText)}</textarea>
+      <button class="btn primary chat-send" type="submit" aria-label="Отправить">↑</button></div>`;
+  showEditor();
+  paintAssistant();
 }
 
-async function submitAssistant(event) {
-  event.preventDefault();
-  const activeEdit=edit;
-  const prompt = form.elements.prompt.value.trim();
-  if (!prompt) return;
-  const submit = form.querySelector('[type=submit]');
-  if(submit.disabled)return;
-  const answer = form.querySelector('#assistant-answer');
-  const date = trip().settings.start || today();
-  submit.disabled = true;
-  submit.textContent = '…';
-  form.querySelector('.assistant-history').innerHTML=chatRows([...assistantHistory,{role:'user',content:prompt}]);
-  answer.textContent='Готовлю ответ…';answer.hidden=false;scrollChat();
-  form.querySelector('.form-error').hidden = true;
+async function sendAssistant(prompt, context, history) {
+  if (assistantRequest || !prompt) return;
+  const job = { prompt, context, history, session:readSession(), slot:state.slot };
+  assistantRequest = job;
+  assistantResult = assistantFailure = undefined;
+  if (edit?.type === 'assistant') edit.draft = null;
+  paintAssistant();
   try {
     let result;
-    try { result = await api('assistant', 'POST', assistantPayload(prompt,activeEdit.context,assistantRecentPlaces,assistantHistory)); }
-    catch (error) {
-      if ((![404,502,503].includes(error.status)&&error.status)||navigator.onLine&&error.status) throw error;
-      result = /^(?:добавь|запиши|внеси).*?(?:расход|перевод|оплат|потрат)/i.test(prompt)?{reply:'Без подключения к ИИ запиши финансовую операцию через обычную форму.',mode:'quick'}:/^(?:сколько|какой|какая|кто|покажи|посчитай).*(?:долг|потрат|бюджет|расход|перев)/i.test(prompt) ? {reply:'По сохранённым данным: потрачено '+fils(finances(trip()).total)+'. '+debtText(finances(trip()).debt)+' · '+fils(Math.abs(finances(trip()).debt)),mode:'quick'} : { ...localAssistant(prompt, date), mode: 'quick' };
+    if (navigator.onLine) result = await api('assistant','POST',assistantPayload(prompt,context,assistantRecentPlaces,history));
+    else {
+      const localDraft = localAssistant(prompt, trip().settings.start || today());
+      if (!localDraft.type || !localDraft.data || ['expenses','transfers','help'].includes(localDraft.type)) {
+        throw Error('Нет интернета. Сообщение сохранено.');
+      }
+      result = { ...localDraft, mode:'quick', reply:'Офлайн · черновик по тексту. Внешние сведения не проверены.' };
     }
-    if(edit!==activeEdit||!dialog.open)return;
-    if(Array.isArray(result.drafts)&&result.drafts.length)assistantBatch={drafts:[...(assistantBatch?.drafts||[]),...result.drafts.filter(d=>['bookings','route','wish','expenses','transfers'].includes(d.type)&&d.data).map(enrichAssistantDraft)].slice(0,8)};
-    edit.draft = ['bookings','route','wish','expenses','transfers'].includes(result.type) && result.data ? enrichAssistantDraft(result) : null;
-    {assistantHistory.push({role:'user',content:prompt},{role:'assistant',content:[String(result.reply||result.data?.title||''),...(result.places||[]).map((p,i)=>`${i+1}. ${p.title} · ${p.address||''}`),...(result.sources||[]).map((x,i)=>`${i+1}. ${x.title} · ${x.url}`)].join('\n').slice(0,20000)});assistantHistory=assistantHistory.slice(-40);storeAssistantHistory();} 
-    const staleNote=pendingOffline()?'<p class="meta">Есть локальные изменения, которых ещё нет на сервере. Ответ ИИ может их не учитывать.</p>':'';
-    const clarification = result.mode === 'quick' ? '<p class="meta">Быстрый режим · черновик по тексту</p>' : '';
-    answer.innerHTML = staleNote + clarification + (edit.draft
-      ? `<h3>${escape(result.data.title)}</h3><p class="meta">${escape([labels[result.type], day(result.data.date),
-        result.data.time, result.data.end ? day(result.data.end) : '', typeof result.data.amount === 'number' ? money(result.data.amount, result.data.currency)
-          : typeof result.data.price === 'number' ? money(result.data.price) : ''].filter(Boolean).join(' · '))}</p>
-        ${result.reply ? chatMarkup(result.reply) : ''}
-        ${button(edit.draft.targetId?'Проверить изменения':'Проверить и сохранить', 'assistant-review', 'primary')}`
-      : chatMarkup(result.reply || 'Уточни, какую запись нужно добавить.'));
-    if(result.places?.length){placeResults=result.places;assistantRecentPlaces=result.places.slice(0,6);answer.innerHTML+='<div class="smart-sources">'+placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong><small>${escape(p.address||p.note||'')}</small>${external(p.link,'Источник')}${button('В вишлист','place-result','subtle',`data-id="${i}"`)}</article>`).join('')+'</div>';}
-    if(result.sources?.length) answer.innerHTML += '<div class="smart-sources">'+result.sources.map((x,i)=>`<article class="smart-result">${external(x.url,(i+1)+'. '+x.title)}<small>${escape(x.snippet||'')}</small></article>`).join('')+'</div>';
-    if(assistantBatch?.drafts.length)answer.innerHTML+='<div class="assistant-batch"><strong>Черновики · проверяй по одному</strong>'+assistantBatch.drafts.map((d,i)=>`<article class="smart-result"><strong>${escape(d.data.title)}</strong><small>${escape(labels[d.type])}</small>${button('Проверить','assistant-batch-review','subtle',`data-id="${i}"`)}</article>`).join('')+'</div>';
-    form.querySelector('.assistant-history').innerHTML=chatRows(assistantHistory.slice(0,-1));
-    form.elements.prompt.value='';
-    answer.hidden = false;scrollChat();
-  } catch (error) { if(edit===activeEdit&&dialog.open){form.querySelector('.assistant-history').innerHTML=chatRows(assistantHistory);answer.hidden=true;showError(form,error);scrollChat();} }
-  finally { submit.disabled = false; submit.textContent = '↑'; }
+    if (assistantRequest !== job || readSession() !== job.session || state?.slot !== job.slot) return;
+    if (Array.isArray(result.drafts) && result.drafts.length) assistantBatch={drafts:[
+      ...(assistantBatch?.drafts||[]), ...result.drafts.filter(d=>['bookings','route','wish','expenses','transfers'].includes(d.type)&&d.data).map(enrichAssistantDraft),
+    ].slice(0,8)};
+    if(result.places?.length) assistantRecentPlaces=result.places.slice(0,6);
+    assistantResult = result;
+    if(edit?.type==='assistant') edit.draft = ['bookings','route','wish','expenses','transfers'].includes(result.type) && result.data ? enrichAssistantDraft(result) : null;
+    assistantHistory.push({role:'assistant',content:[String(result.reply||result.data?.title||''),...(result.places||[]).map((p,i)=>`${i+1}. ${p.title} · ${p.address||''}`),...(result.sources||[]).map((x,i)=>`${i+1}. ${x.title} · ${x.url}`)].join('\n').slice(0,20000)});
+    assistantHistory=assistantHistory.slice(-40);
+    storeAssistantHistory();
+  } catch (error) {
+    if (assistantRequest === job) assistantFailure = { ...job, message: error.message || 'Не удалось получить ответ.' };
+  } finally {
+    if (assistantRequest === job) { assistantRequest = undefined; paintAssistant(); }
+  }
+}
+
+function submitAssistant(event) {
+  event.preventDefault();
+  const field = form.elements.prompt;
+  const prompt = field.value.trim();
+  if (assistantRequest || !prompt) return;
+  const prior = assistantHistory.slice();
+  assistantHistory.push({role:'user',content:prompt});
+  assistantHistory=assistantHistory.slice(-40);
+  storeAssistantHistory();
+  field.value = assistantText = '';
+  void sendAssistant(prompt,edit.context,prior);
 }
 
 function openImport(target, original = '', date = '') {
@@ -1803,6 +1924,9 @@ async function saveEditor(event) {
       }
       record.files.unshift(...inherited);
       update = next => {
+        if (type === 'wish' && !id && next.wish.some(item => placeKey(item.title) && placeKey(item.title) === placeKey(record.title))) {
+          throw new Error('Место с таким названием уже есть в коллекции.');
+        }
         if (type === 'expenses' && !id && record.routeId && next.expenses.some(expense => expense.routeId === record.routeId)) {
           throw new Error('Оплата этого события уже записана.');
         }
@@ -1815,7 +1939,7 @@ async function saveEditor(event) {
     await changeTrip(next=>{if(!unchanged(key,id,original,type))throw new Error('Запись обновилась. Откройте её заново.');update(next);},newUploads);
     if(draft.batchDraft&&assistantBatch){assistantBatch.drafts=assistantBatch.drafts.filter(d=>d!==draft.batchDraft);if(assistantBatch.drafts.length)openAssistant();else{assistantBatch=null;dialog.close();}}else dialog.close();
     if(draft.mapPreviewSave){mapPreview=null;activePin='';if(page()==='map')render();}
-    if(draft.planAfterSave){const place=trip().wish.find(w=>w.title===text('title'));if(place)openEditor('route',undefined,{...place,id:undefined,wishId:place.id,date:selectedDay||trip().settings.start||today()});}
+    if(draft.planAfterSave){const place=trip().wish.find(w=>w.title===text('title'));if(place)openEditor('route',undefined,{...place,id:undefined,wishId:place.id,date:draft.linkedPlanDate||selectedDay||trip().settings.start||today()});}
     notify(newUploads.length && pendingOffline() ? 'Фото сохранено на устройстве · ожидает отправки' : 'Сохранено');
   } catch (error) { showError(form, error); }
   finally { submit.disabled = false; }
@@ -1845,7 +1969,7 @@ form.addEventListener('click', event => {
   form.elements.share.value = button.dataset.share;
   updateSplit();
 });
-form.addEventListener('input', event => { if (event.target.name === 'share') updateSplit(); if(edit?.type==='global-search'&&event.target.name==='query')paintGlobalSearch(); });
+form.addEventListener('input', event => { if (edit?.type==='assistant' && event.target.name==='prompt') assistantText=event.target.value; if (event.target.name === 'share') updateSplit(); if(edit?.type==='global-search'&&event.target.name==='query')paintGlobalSearch(); });
 form.addEventListener('change', event => {
   if (event.target.name === 'currency') setRate(true);
   if (event.target.name === 'placeCategory' && edit?.type === 'wish') edit.categoryChosen = true;
@@ -1882,10 +2006,10 @@ form.addEventListener('paste', event => {
   form.elements.image.focus();
 });
 document.querySelector('#close-editor').addEventListener('click', () => {
-  const picker=form.querySelector('.location-picker[open]');if(picker){delete edit.pickerStart;picker.open=false;return;}if (!form.querySelector('[type=submit]')?.disabled) dialog.close();
+  const picker=form.querySelector('.location-picker[open]');if(picker){delete edit.pickerStart;picker.open=false;return;}if (edit?.type==='assistant' || !form.querySelector('[type=submit]')?.disabled) dialog.close();
 });
 dialog.addEventListener('cancel', event => {
-  const picker=form.querySelector('.location-picker[open]');if(picker){event.preventDefault();delete edit.pickerStart;picker.open=false;return;}if (form.querySelector('[type=submit]')?.disabled) event.preventDefault();
+  const picker=form.querySelector('.location-picker[open]');if(picker){event.preventDefault();delete edit.pickerStart;picker.open=false;return;}if (edit?.type!=='assistant' && form.querySelector('[type=submit]')?.disabled) event.preventDefault();
 });
 dialog.addEventListener('close', () => {
   if (dialog.open) return;
@@ -1970,7 +2094,7 @@ async function actions(event) {
     if(action==='convert-swap'){const a=app.querySelector('#convert-from'),b=app.querySelector('#convert-to');[a.value,b.value]=[b.value,a.value];paintConverter();return;}
     if (action === 'assistant') openAssistant(type);
     if (action === 'record-assistant') openAssistant(type,id);
-    if (action === 'place-result') {const found=placeResults[Number(id)];if(found)openEditor('wish',undefined,found);}
+    if (action === 'place-result') { const found=placeResults[Number(id)]; if(found) openFoundPlace(found); return; }
     if (action === 'record') openRecord(type, id);
     if(action==='record-photo'){
       const item=trip()[type]?.find(r=>r.id===id);if(!item)return;
@@ -1984,7 +2108,6 @@ async function actions(event) {
       await changeTrip(next=>{const record=next[target.recordType].find(r=>r.id===target.recordId);if(!equal(record,target.original))throw new Error('Запись изменилась. Открой её заново.');record.photo=found.photo;});openRecord(target.recordType,target.recordId);
     }
     if (action === 'quick-add') openContextAdd();
-    if(action==='quick-expense') openEditor('expenses',undefined,{quick:true,date:today()});
     if(action==='global-search') openGlobalSearch();
     if(action==='search-checklist'){dialog.close();location.hash='profile';setTimeout(()=>document.querySelector('#checklist-form')?.scrollIntoView({block:'center'}),80);return;}
     if (action === 'photo-retry') {
@@ -1994,8 +2117,8 @@ async function actions(event) {
     }
     if(action==='map-search') openMapSearch();
     if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p,...markerCategory(p)};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
-    if(action==='map-preview-plan'){const p=mapPreview?.preview;if(p){const existing=trip().wish.find(w=>w.title.toLowerCase()===p.title.toLowerCase());if(existing){openEditor('route',undefined,{...existing,id:undefined,wishId:existing.id,date:selectedDay||trip().settings.start||today()});}else{openEditor('wish',undefined,p);edit.mapPreviewSave=true;edit.planAfterSave=true;}}return;}
-    if(action==='map-preview-save'){if(mapPreview?.preview){openEditor('wish',undefined,mapPreview.preview);edit.mapPreviewSave=true;}return;}
+    if(action==='map-preview-plan'){if(mapPreview?.preview)openFoundPlace(mapPreview.preview,{planDate:'',fromMap:true});return;}
+    if(action==='map-preview-save'){if(mapPreview?.preview)openFoundPlace(mapPreview.preview,{fromMap:true});return;}
     if(action==='map-locate'){if(!navigator.geolocation)throw new Error('Геолокация недоступна');navigator.geolocation.getCurrentPosition(p=>{if(page()==='map')mapView?.focus({lat:p.coords.latitude,lng:p.coords.longitude},15);},()=>notify('Не удалось получить местоположение'),{timeout:8000,maximumAge:60000});return;}
     if(action==='checklist-toggle'||action==='checklist-delete'){if(action==='checklist-delete'&&!confirm('Удалить задачу?'))return;await changeTrip(next=>{const item=next.settings.checklist?.[id];if(!item)return;next.settings.checklist={...next.settings.checklist,[id]:action==='checklist-delete'?null:{...item,done:!item.done}};});return;}
     if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();mapView?.focus(m.point,15);}return;}
@@ -2009,11 +2132,40 @@ async function actions(event) {
       render();
       app.querySelector('[data-action="choose-day"][aria-pressed="true"]')?.focus({ preventScroll: true });
     }
-    if(action==='assistant-clear-history'){if(form.querySelector('[type=submit]')?.disabled)return;if(!confirm('Очистить локальную историю диалога?'))return;assistantHistory=[];assistantRecentPlaces=[];storeAssistantHistory();openAssistant();return;}
-    if(action==='assistant-batch-clear'){assistantBatch=null;openAssistant();return;}
-    if(action==='assistant-batch-review'){const d=assistantBatch?.drafts[Number(id)];if(!d)return;if(d.targetId&&!trip()[d.type]?.some(x=>x.id===d.targetId))throw new Error('Запись уже удалена.');openEditor(d.type,d.targetId,d.targetId?{assistantPatch:d.patch}:d.data);edit.batchDraft=d;return;}
+    if(action==='assistant-clear-history'){
+      if(assistantRequest || !confirm('Очистить локальную историю диалога?'))return;
+      assistantHistory=[];assistantRecentPlaces=[];assistantResult=assistantFailure=undefined;
+      storeAssistantHistory();paintAssistant();return;
+    }
+    if (action === 'assistant-retry') {
+      const job = assistantFailure;
+      if(job) void sendAssistant(job.prompt,job.context,job.history);
+      return;
+    }
+    if (action === 'assistant-place-result') {
+      const result = assistantResult;
+      const place = result?.places?.[Number(id)];
+      if (place) openFoundPlace(place, {planDate:result.planDate});
+      return;
+    }
+    if(action==='assistant-batch-clear'){assistantBatch=null;paintAssistant();return;}
+    if(action==='assistant-batch-review'){
+      const d=assistantBatch?.drafts[Number(id)];
+      if(!d)return;
+      if(d.targetId&&!trip()[d.type]?.some(x=>x.id===d.targetId))throw new Error('Запись уже удалена.');
+      if(d.type==='wish'&&!d.targetId&&validLocation(d.data.location)) {
+        const existing = savedPlace(d.data.title);
+        openFoundPlace(d.data,{planDate:d.planDate});
+        if(!existing) edit.batchDraft=d;
+      } else {
+        openEditor(d.type,d.targetId,d.targetId?{assistantPatch:d.patch}:d.data);
+        edit.batchDraft=d;
+      }
+      return;
+    }
     if (action === 'assistant-review' && edit?.draft) {
       const { type: draftType, data, targetId, patch } = edit.draft;
+      if (assistantResult) assistantResult={reply:assistantResult.reply};
       openEditor(draftType, targetId, targetId?{assistantPatch:patch}:data);
     }
     if(action==='geocode-record'){if(!edit||!['wish','bookings'].includes(edit.type))return;if(!navigator.onLine)throw Error('Для поиска координат нужен интернет. Можно выбрать точку вручную.');const draft=edit,query=[form.elements.title?.value,form.elements.address?.value].filter(Boolean).join(' ').trim();if(!query)throw Error('Укажите название или адрес');const output=form.querySelector('.geocode-results');control.disabled=true;output.textContent='Ищем координаты…';try{const result=await api('places','POST',{query,provider:'auto'});if(edit!==draft||!dialog.open)return;draft.locationCandidates=(result.results||[]).filter(p=>validLocation(p.location));output.innerHTML=draft.locationCandidates.length?draft.locationCandidates.slice(0,8).map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${validPlaceCategory(p.category) ? `<small>${escape(placeLabel(p))}</small>` : ''}${button('Проверить на карте','geocode-candidate','subtle',`data-id="${i}"`)}</article>`).join(''):'<p class="meta">Координаты не найдены. Уточните адрес или выберите точку вручную.</p>';}catch(e){if(edit===draft)output.textContent=e.message||'Поиск недоступен';}return;}
@@ -2022,9 +2174,12 @@ async function actions(event) {
         const category = form.elements.placeCategory;
         if (category) category.value = result.category;
       }
-      edit.pickerStart=p;const picker=form.querySelector('.location-picker');picker.open=true;pointPicker?.setPoint(p);return;}
-    if(action==='picker-cancel'){delete edit.pickerStart;form.querySelector('.location-picker').open=false;return;}
-    if(action==='picker-confirm'){const p=pointPicker?.getCenter?.();if(!validLocation(p))throw Error('Карта ещё загружается');edit.point=p;edit.pointCleared=false;delete edit.pickerStart;form.querySelector('[data-point-label]').textContent=pointLabel(p);form.querySelector('.location-picker').open=false;return;}
+      edit.pickerStart=p;edit.pickerResult=result;const picker=form.querySelector('.location-picker');picker.open=true;pointPicker?.setPoint(p);return;}
+    if(action==='picker-cancel'){delete edit.pickerStart;delete edit.pickerResult;form.querySelector('.location-picker').open=false;return;}
+    if(action==='picker-confirm'){const p=pointPicker?.getCenter?.();if(!validLocation(p))throw Error('Карта ещё загружается');edit.point=p;edit.pointCleared=false;
+      const chosen=edit.pickerResult;
+      if (chosen?.address && Math.hypot(p.lat-chosen.location.lat,p.lng-chosen.location.lng) < .001) edit.resolvedAddress=chosen.address;
+      delete edit.pickerResult;delete edit.pickerStart;form.querySelector('[data-point-label]').textContent=pointLabel(p);form.querySelector('.location-picker').open=false;return;}
     if (action === 'map-clear') {
       edit.point = null;
       edit.pointCleared = true;
@@ -2147,7 +2302,7 @@ async function actions(event) {
       try{if(assistantHistoryKey())localStorage.removeItem(assistantHistoryKey());}catch{}
       offlineDoc=null; offlineKey=''; offlineError='';
       if (cloud) clearSession();else clearPhotoUrls();
-      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];placeResults=[];mapPreview=null;mapCamera=null;mapFilter='all';activePin='';
+      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];assistantRequest=assistantResult=assistantFailure=undefined;assistantText='';placeResults=[];mapPreview=null;mapCamera=null;mapFilter='all';activePin='';
       inviteLink = '';
       state = { setup: false };
       history.replaceState(null, '', appRoot.pathname);
