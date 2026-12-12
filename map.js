@@ -69,7 +69,34 @@ export function mountMap(root,{markers=[],selection,view,pick,onMarker,onView,on
       const el=entry.marker.getElement();if(el){el.title=m.title;el.setAttribute('aria-label',m.title);}
     }
   }
-  let useOsm=false;function reloadTiles(){if(!map)return;tileLoaded=0;errors=0;show('Загружаем карту…');tiles?.remove();tiles=lib.tileLayer(useOsm?'https://tile.openstreetmap.org/{z}/{x}/{y}.png':'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:19,keepBuffer:2,updateWhenIdle:true,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>'});tiles.on('loading',()=>{tileLoaded=0;errors=0;});tiles.on('tileload',()=>{tileLoaded++;show('');});tiles.on('tileerror',()=>{errors++;if(errors>=3&&!tileLoaded&&!useOsm){useOsm=true;show('Подложка не загружается. Переключаем источник…');setTimeout(()=>{if(!tileLoaded)reloadTiles();},0);return;}if(errors>=3&&!tileLoaded)show('Подложка не загружается. Метки остаются доступными.',true);});tiles.on('load',()=>{if(tileLoaded)show('');else if(errors)show('Подложка недоступна.',true);});tiles.addTo(map);}
+
+  function reloadTiles(fallback = false) {
+    if (!map) return;
+    tileLoaded = 0;
+    errors = 0;
+    show('Загружаем карту…');
+    tiles?.remove();
+    const source = rasterStyle().sources.osm;
+    const url = fallback ? source.tiles[0] : 'https://tile.openstreetmap.de/{z}/{x}/{y}.png';
+    tiles = lib.tileLayer(url, {
+      maxNativeZoom: source.maxzoom, maxZoom: 19, keepBuffer: 2, updateWhenIdle: true,
+      attribution: source.attribution + (fallback ? '' : ' · <a href="https://www.openstreetmap.de/">OSM DE</a>'),
+      referrerPolicy: 'strict-origin-when-cross-origin',
+    });
+    tiles.on('loading', () => { tileLoaded = 0; errors = 0; });
+    tiles.on('tileload', () => { tileLoaded++; show(''); });
+    tiles.on('tileerror', () => {
+      if (++errors >= 3 && !tileLoaded) show('Подложка не загружается. Метки остаются доступными.', true);
+    });
+    tiles.on('load', () => {
+      if (tileLoaded) show('');
+      else if (errors && !fallback) {
+        queueMicrotask(() => { if (!dead && !tileLoaded) reloadTiles(true); });
+      } else if (errors) show('Подложка недоступна.', true);
+    });
+    tiles.addTo(map);
+  }
+
   control('Приблизить','+',()=>map?.zoomIn());control('Отдалить','−',()=>map?.zoomOut());
   if(!pick){const b=control('Показать все видимые точки','Все',fit);b.classList.add('fit-all');b.innerHTML='<span>⌖</span>Все';}
   control('Перезагрузить подложку','↻',()=>map?reloadTiles():void init());

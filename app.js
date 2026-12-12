@@ -154,8 +154,65 @@ function displayCurrency(){try{const c=localStorage.getItem(displayCurrencyKey);
 const fils = value => {const c=displayCurrency();return money(value / 100 / (trip()?.settings.rates[c]||1),c);};
 function currencySwitch(){return `<div class="currency-switch" aria-label="Валюта отображения">${currencies.map(c=>`<button type="button" class="chip" data-action="display-currency" data-mode="${c}" aria-pressed="${displayCurrency()===c}" ${trip().settings.rates[c]>0?'':'disabled'}>${c}</button>`).join('')}</div>`;}
 function ratePayload(data){const a=Number(data?.rates?.AED),r=Number(data?.rates?.RUB),stamp=Number(data?.time_last_update_unix);if(data?.result!=='success'||data.base_code!=='USD'||!(a>0&&a<=1000&&r>0&&a/r>=.000001&&a/r<=1000)||!Number.isFinite(stamp)||stamp<=0)throw Error('Не удалось получить корректный курс');return {rates:{AED:1,USD:a,RUB:a/r},ratesUpdatedAt:new Date(stamp*1000).toISOString(),ratesMode:'auto'};}
-let ratesPending=false,ratesAttempt=0;
-async function refreshRates(force=false){if(!state?.trip||ratesPending||document.hidden||!navigator.onLine)return false;const settings=trip().settings;if(!force&&(settings.ratesMode!=='auto'||Date.now()-Date.parse(settings.ratesUpdatedAt||0)<86400000||Date.now()-ratesAttempt<3600000||dialog.open||writes))return false;ratesPending=true;ratesAttempt=Date.now();const initialSession=readSession();const initialRates=structuredClone(settings.rates),initialMode=settings.ratesMode;const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch('https://open.er-api.com/v6/latest/USD',{signal:controller.signal});if(!response.ok)throw Error('Сервис курсов недоступен');const result=ratePayload(await response.json());if(!state?.trip||readSession()!==initialSession)return false;if(!force&&trip().settings.ratesMode!=='auto')return false;await changeTrip(next=>{if(!equal(next.settings.rates,initialRates)||next.settings.ratesMode!==initialMode)throw Error('Курсы уже изменены. Повторите обновление.');Object.assign(next.settings,result);});return true;}finally{clearTimeout(timer);ratesPending=false;}}
+const converterCacheKey = 'dubai-together-online-rates:' + appRoot.pathname;
+const converterModeKey = converterCacheKey + ':mode';
+const quoteLifetime = 24 * 60 * 60 * 1000;
+const quoteRetryDelay = 5 * 60 * 1000;
+let cachedQuote, quoteRequest, quoteError = '', lastQuoteAttempt = 0;
+let manualConverter = false;
+try {
+  const saved = JSON.parse(localStorage.getItem(converterCacheKey) || 'null');
+  if (saved && Number.isFinite(saved.fetchedAt) && saved.fetchedAt <= Date.now()) {
+    cachedQuote = { ...ratePayload(saved.response), fetchedAt: saved.fetchedAt };
+  }
+  manualConverter = localStorage.getItem(converterModeKey) === 'manual';
+} catch { /* The converter can still use the trip's saved rates. */ }
+
+function fetchOnlineQuote(force = false) {
+  if (quoteRequest) return quoteRequest;
+  if (!navigator.onLine) return Promise.resolve(null);
+  if (!force && cachedQuote && Date.now() - cachedQuote.fetchedAt < quoteLifetime) return Promise.resolve(cachedQuote);
+  if (!force && Date.now() - lastQuoteAttempt < quoteRetryDelay) return Promise.resolve(null);
+  lastQuoteAttempt = Date.now();
+  quoteRequest = (async () => {
+    try {
+      const result = await fetch('https://open.er-api.com/v6/latest/USD', { signal: AbortSignal.timeout(12000) });
+      if (!result.ok) throw Error('Сервис курсов недоступен');
+      const payload = await result.json();
+      const quote = ratePayload(payload);
+      const response = { result: payload.result, base_code: payload.base_code,
+        rates: { AED: payload.rates.AED, RUB: payload.rates.RUB }, time_last_update_unix: payload.time_last_update_unix };
+      cachedQuote = { ...quote, fetchedAt: Date.now() };
+      try { localStorage.setItem(converterCacheKey, JSON.stringify({ response, fetchedAt: cachedQuote.fetchedAt })); } catch {}
+      quoteError = '';
+      return cachedQuote;
+    } catch (error) {
+      quoteError = 'Сервис курсов недоступен';
+      throw Error(quoteError, { cause: error });
+    } finally { quoteRequest = null; paintConverter(); }
+  })();
+  return quoteRequest;
+}
+
+let ratesPending = false;
+async function refreshRates(force = false) {
+  if (!state?.trip || ratesPending || document.hidden || !navigator.onLine) return false;
+  const settings = trip().settings;
+  if (!force && (settings.ratesMode !== 'auto' || Date.now() - Date.parse(settings.ratesUpdatedAt || 0) < quoteLifetime || dialog.open || writes)) return false;
+  ratesPending = true;
+  const initialSession = readSession(), initialRates = structuredClone(settings.rates), initialMode = settings.ratesMode;
+  try {
+    const quote = await fetchOnlineQuote(force);
+    if (!quote || !state?.trip || readSession() !== initialSession || (!force && trip().settings.ratesMode !== 'auto')) return false;
+    const { rates, ratesUpdatedAt, ratesMode } = quote;
+    if (!force && settings.ratesUpdatedAt === ratesUpdatedAt) return false;
+    await changeTrip(next => {
+      if (!equal(next.settings.rates, initialRates) || next.settings.ratesMode !== initialMode) throw Error('Курсы уже изменились. Повторите обновление.');
+      Object.assign(next.settings, { rates, ratesUpdatedAt, ratesMode });
+    });
+    return true;
+  } finally { ratesPending = false; }
+}
 function rateSummary(){const r=trip().settings.rates;return [r.RUB>0?'1 AED ≈ '+money(1/r.RUB,'RUB'):'',r.USD>0?'1 USD ≈ '+money(r.USD,'AED'):''].filter(Boolean).join(' · ')||'Курсы не заданы';}
 const day = value => value ? displayDate.format(new Date(value + 'T00:00:00Z')) : '';
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dubai' }).format(new Date());
@@ -168,12 +225,121 @@ const safeHttp = value => { try { return ['http:', 'https:'].includes(new URL(va
 const external = (url, label) => safeHttp(url) ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
 const placePhoto = item => validPlacePhoto(item?.photo) ? `<figure class="place-photo"><img src="${escape(item.photo.url)}" alt="${escape(item.title||'Место')}" loading="lazy" referrerpolicy="no-referrer" ><figcaption>${escape(item.photo.artist)} · ${external(item.photo.licenseUrl,item.photo.license)||escape(item.photo.license)} · ${external(item.photo.source,'Wikimedia Commons')}</figcaption></figure>` : '';
 const isImageFile=f=>/\.(?:jpe?g|png|webp|heic|heif)$/i.test(f?.name||'');
-function recordPhoto(item){const publicPhoto=placePhoto(item);const file=[...(item?.files||[])].reverse().find(isImageFile);return file?`<figure class="place-photo attached-photo"><img data-photo-id="${escape(file.id)}" alt="${escape(item.title||'Фото')}" hidden><span class="photo-fallback meta">Загружаем фото…</span></figure>`:publicPhoto;}
-async function normalizePhotoBlob(blob){const head=new Uint8Array(await blob.slice(0,16).arrayBuffer());let mime=head[0]===255&&head[1]===216?'image/jpeg':head[0]===137&&head[1]===80&&head[2]===78?'image/png':String.fromCharCode(...head.slice(0,4))==='RIFF'&&String.fromCharCode(...head.slice(8,12))==='WEBP'?'image/webp':String.fromCharCode(...head.slice(4,8))==='ftyp'?'image/heic':'';if(!mime){const text=(await blob.text()).trim();if(text.length>32&&/^[A-Za-z0-9+/]+={0,2}$/.test(text)){const bytes=Uint8Array.from(atob(text),c=>c.charCodeAt(0));return normalizePhotoBlob(new Blob([bytes]));}throw Error('Файл не является фото');}return blob.type===mime?blob:new Blob([blob],{type:mime});}
-let photoUrls=new Map();let photoPending=new Map();
-function clearPhotoUrls(){for(const url of photoUrls.values())URL.revokeObjectURL(url);photoUrls.clear();photoPending.clear();}
-async function photoUrl(id){if(photoUrls.has(id))return photoUrls.get(id);if(photoPending.has(id))return photoPending.get(id);const session=readSession();const promise=(async()=>{let blob=offlineDoc?.uploads?.find(f=>f.id===id)?.blob||offlineDoc?.fileCache?.find(f=>f.id===id)?.blob;if(!blob){blob=await normalizePhotoBlob(await (await apiFetch('attachments/'+id)).blob());if(offlineDoc&&offlineKey){const cached=blob;await locked(async()=>{if(offlineDoc&&readSession()===session)await persistOffline({...offlineDoc,fileCache:[...(offlineDoc.fileCache||[]).filter(f=>f.id!==id),{id,blob:cached}]});}).catch(()=>{});}}blob=await normalizePhotoBlob(blob);if(readSession()!==session)throw Error('Сессия изменена');const url=URL.createObjectURL(blob);photoUrls.set(id,url);return url;})().finally(()=>photoPending.delete(id));photoPending.set(id,promise);return promise;}
-function hydratePhotos(root){for(const img of root.querySelectorAll('img[data-photo-id]')){if(img.dataset.loading)continue;img.dataset.loading='1';const fallback=img.nextElementSibling;img.onload=()=>{img.hidden=false;if(fallback)fallback.hidden=true;};img.onerror=()=>{img.hidden=true;if(fallback){fallback.hidden=false;fallback.textContent='Фото недоступно';}};photoUrl(img.dataset.photoId).then(url=>{if(img.isConnected)img.src=url;}).catch(()=>{if(fallback&&fallback.isConnected){fallback.textContent='Фото недоступно';}});}}
+function recordPhoto(item) {
+  const files = (item?.files || []).filter(isImageFile).reverse();
+  if (!files.length) return placePhoto(item);
+  return `<figure class="place-photo attached-photo">
+    <img data-photo-ids="${escape(JSON.stringify(files.map(file => file.id)))}" alt="${escape(item.title || 'Фото')}" hidden>
+    <div class="photo-fallback"><span class="meta" role="status">Загружаем фото…</span>
+      <button type="button" class="btn subtle" data-action="photo-retry" hidden>Повторить загрузку</button></div>
+    ${validPlacePhoto(item.photo) ? `<div class="photo-source-fallback" hidden>${placePhoto(item)}</div>` : ''}
+  </figure>`;
+}
+
+async function normalizePhotoBlob(blob) {
+  const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  const signature = (a,b) => String.fromCharCode(...head.slice(a,b));
+  const mime = head[0] === 255 && head[1] === 216 ? 'image/jpeg'
+    : head[0] === 137 && signature(1,4) === 'PNG' ? 'image/png'
+    : signature(0,4) === 'RIFF' && signature(8,12) === 'WEBP' ? 'image/webp'
+    : signature(4,8) === 'ftyp' ? (/avif|avis/.test(signature(8,16)) ? 'image/avif' : 'image/heic') : '';
+  if (mime) return blob.type === mime ? blob : new Blob([blob], { type: mime });
+
+  // Older exports may contain the textual representation, rather than decoded bytes.
+  let text = (await blob.text()).trim();
+  if (text.startsWith('"') && text.endsWith('"')) {
+    try { text = JSON.parse(text); } catch { text = ''; }
+  }
+  if (typeof text === 'string') {
+    text = text.replace(/^data:image\/[\w.+-]+;base64,/i,'').replace(/\s/g,'');
+    if (/^\\x(?:[\da-f]{2}){8,}$/i.test(text)) {
+      return normalizePhotoBlob(new Blob([Uint8Array.from(text.slice(2).match(/.{2}/g), pair => parseInt(pair,16))]));
+    }
+    if (text.length > 32 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(text)) {
+      try {
+        const bytes = Uint8Array.from(atob(text.replace(/-/g,'+').replace(/_/g,'/')), ch => ch.charCodeAt(0));
+        if (bytes.length < blob.size) return normalizePhotoBlob(new Blob([bytes]));
+      } catch { /* Report the invalid payload below. */ }
+    }
+  }
+  throw Error('Файл не является читаемым фото');
+}
+
+let photoUrls = new Map();
+let photoPending = new Map();
+function clearPhotoUrls() {
+  for (const url of photoUrls.values()) URL.revokeObjectURL(url);
+  photoUrls.clear();
+  photoPending.clear();
+}
+
+async function photoUrl(id) {
+  if (photoUrls.has(id)) return photoUrls.get(id);
+  if (photoPending.has(id)) return photoPending.get(id);
+  const session = readSession();
+  const promise = (async () => {
+    let blob;
+    const queued = offlineDoc?.uploads?.find(file => file.id === id)?.blob;
+    const cached = offlineDoc?.fileCache?.find(file => file.id === id)?.blob;
+    if (queued) blob = await normalizePhotoBlob(queued);
+    if (!blob && cached) blob = await normalizePhotoBlob(cached).catch(() => undefined);
+    if (!blob) {
+      blob = await normalizePhotoBlob(await (await apiFetch('attachments/' + id)).blob());
+      if (offlineDoc && offlineKey) {
+        const fetched = blob;
+        await locked(async () => {
+          if (offlineDoc && readSession() === session) await persistOffline({
+            ...offlineDoc, fileCache: [...(offlineDoc.fileCache || []).filter(file => file.id !== id), { id, blob: fetched }],
+          });
+        }).catch(() => {});
+      }
+    }
+    if (readSession() !== session) throw Error('Сессия изменена');
+    const url = URL.createObjectURL(blob);
+    photoUrls.set(id,url);
+    return url;
+  })().finally(() => { if (photoPending.get(id) === promise) photoPending.delete(id); });
+  photoPending.set(id,promise);
+  return promise;
+}
+
+async function hydratePhoto(img) {
+  if (img.dataset.loading) return;
+  img.dataset.loading = '1';
+  const fallback = img.nextElementSibling;
+  const message = fallback.querySelector('[role=status]');
+  const retry = fallback.querySelector('button');
+  const source = img.parentElement.querySelector('.photo-source-fallback');
+  retry.hidden = true;
+  message.textContent = 'Загружаем фото…';
+  let missing = true;
+  for (const id of JSON.parse(img.dataset.photoIds)) {
+    try {
+      const url = await photoUrl(id);
+      if (!img.isConnected) return;
+      img.src = url;
+      await img.decode();
+      img.hidden = false;
+      delete img.dataset.photoError;
+      fallback.hidden = true;
+      if (source) source.hidden = true;
+      return;
+    } catch (error) { missing &&= error.status === 404; }
+  }
+  if (!img.isConnected) return;
+  delete img.dataset.loading;
+  img.dataset.photoError = 'true';
+  img.hidden = true;
+  img.removeAttribute('src');
+  if (source) source.hidden = false;
+  message.textContent = !navigator.onLine ? 'Фото ещё не скачано на это устройство'
+    : missing ? 'Исходного вложения нет на сервере' : 'Фото не удалось загрузить';
+  retry.hidden = missing && navigator.onLine;
+}
+
+function hydratePhotos(root) {
+  for (const img of root.querySelectorAll('img[data-photo-ids]')) void hydratePhoto(img);
+}
 const fileLinks = files => files?.length ? `<div class="files">${files.map(file => cloud
   ? `<button type="button" class="file-link" data-action="download" data-id="${escape(file.id)}" data-name="${escape(file.name)}">${escape(file.name)}</button>`
   : `<a href="/api/attachments/${escape(file.id)}">${escape(file.name)}</a>`).join('')}</div>` : '';
@@ -214,7 +380,12 @@ async function apiFetch(path, method = 'GET', value) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), ['session','trip'].includes(path) ? 8000 : 65000);
   let response;
-  try { response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin', cache: 'no-store', signal:controller.signal }); } finally { clearTimeout(timeout); }
+  try {
+    response = await fetch(url, { method, headers, body, credentials: cloud ? 'omit' : 'same-origin', cache: 'no-store', signal:controller.signal });
+  } catch (error) {
+    throw Error(!navigator.onLine ? 'Нет интернета'
+      : error.name === 'AbortError' ? 'Сервер не ответил вовремя' : 'Нет связи с сервером', { cause: error });
+  } finally { clearTimeout(timeout); }
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const messages = { 413: 'Файл превышает лимит сервера.', 504: 'Сервер не успел обработать запрос.' };
@@ -393,7 +564,7 @@ function syncOffline() {
       }
       if(pendingOffline()) offlineError='Изменения ожидают синхронизации';
     } catch(error) {
-      offlineError=error.status===401?'Сессия истекла · сохраните локальную копию':error.status||String(error.message).startsWith('Конфликт')?error.message:'Нет связи с сервером · локальная копия';
+      offlineError=error.status===401?'Сессия истекла · сохраните локальную копию':error.status||String(error.message).startsWith('Конфликт')?error.message:(error.message || 'Нет связи с сервером')+' · локальная копия';
     } finally {syncBusy=false;paintSync();}
   })().finally(()=>{syncTask=null;});
   return syncTask;
@@ -589,22 +760,23 @@ function home(finance) {
     </div></div>`;
 }
 
+const shortLedgerDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 function expenseEntry(item, type) {
   const transfer = type === 'transfers';
   const booking = type === 'bookings';
   const names = trip().settings.names;
-  const converted = item.currency === displayCurrency() ? '' : ' · ≈ ' + fils(toFils(item.amount, item.rate));
+  const converted = item.currency === displayCurrency() ? '' : '≈ ' + fils(toFils(item.amount, item.rate));
   const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
-    : `${names[item.payer]} оплатила · ${item.category}`;
+    : `${names[item.payer]} · ${item.category}`;
   const entryDate = booking ? item.paidDate : item.date;
-  return `<article class="ledger-entry">
+  return `<article class="ledger-entry compact-ledger">
     <button class="record-row" type="button" data-action="${booking ? 'record' : 'edit'}" ${actionData(type, item.id)}>
       ${transfer ? iconBadge('transfer', 'yellow') : iconBadge(...(categoryVisual[item.category] || categoryVisual.Другое))}
       <span class="record-copy"><strong>${escape(item.title)}${booking ? ' · Бронь' : ''}</strong>
-        <span class="ledger-person person-${item.payer}"><i></i>${escape(detail)}${entryDate ? ' · ' + day(entryDate) : ''}</span>
-        ${!transfer ? `<span>${escape(names[0])} ${format.format(item.share)}% · ${escape(names[1])} ${format.format(100 - item.share)}%</span>` : ''}
-      </span><strong class="record-value">${money(item.amount, item.currency)}${converted}</strong>
-      <span class="row-arrow" aria-hidden="true">›</span>
+        <span class="ledger-person person-${item.payer}"><i></i>${escape(detail)}${entryDate ? ' · ' + shortLedgerDate.format(new Date(entryDate + 'T00:00:00Z')) : ''}</span>
+        ${!transfer ? `<span>${format.format(item.share)} / ${format.format(100 - item.share)}</span>` : ''}
+      </span><span class="record-value"><strong>${money(item.amount, item.currency)}</strong>
+        ${converted ? `<small>${converted}</small>` : ''}</span>
     </button>
     ${note(item)}${fileLinks(item.files)}
     </article>`;
@@ -710,10 +882,9 @@ function timelineItem(entry) {
 }
 
 function placeEntry(item) {
-  const reviews = item.reviews || [null,null];
   const placed = trip().route.find(event => event.wishId === item.id);
-  return `<article class="club-place place-color-${categoryOf(item)}">${recordPhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${placeBadge(item)}<span><small>${escape(item.area ? placeLabel(item) + ' · ' + item.area : placeLabel(item))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
-    <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}">${avatar(name,i)}<small>${escape(reviews[i]?.priority?'Обязательно':reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
+  return `<article class="club-place place-color-${categoryOf(item)}">${recordPhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${placeBadge(item)}<span><small>${escape(item.area ? placeLabel(item) + ' · ' + item.area : placeLabel(item))}</small><strong>${escape(item.title)}</strong>${item.address ? `<small>${escape(item.address)}</small>` : ''}</span>${icon('arrow')}</button>
+    <div class="club-place-footer">${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
 function itinerary() {
@@ -814,6 +985,7 @@ function mapMarkers() {
 }
 function mapMarkerByKey(key){return mapMarkers().find(m=>m.key===key||m.refs.some(r=>r.key===key));}
 let mapPlaceCategory = '';
+let mapCollectionOpen = false;
 function mapCollection() {
   const savedCategory = item => validPlaceCategory(item.category) ? item.category : 'uncategorized';
   const places = trip().wish.filter(item => !mapPlaceCategory || savedCategory(item) === mapPlaceCategory);
@@ -823,34 +995,161 @@ function mapCollection() {
   }
   return `<div class="map-wishlist">
     <select id="map-place-category" aria-label="Категория мест">${options.map(([id,label]) => `<option value="${id}" ${mapPlaceCategory === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
-    ${places.map(placeEntry).join('') || '<p class="meta">Нет мест в этой категории.</p>'}
+    ${places.map(item => mapCollectionRow('wish', item)).join('') || '<p class="meta">Нет мест в этой категории.</p>'}
     ${button('Добавить место','add-menu','subtle',actionData('wish'))}</div>`;
 }
 
-function mapPage(){
-  const filters=[['all','Все'],['bookings','Отель'],['wish','Места']];
-  const markers=mapMarkers();const linked=new Set(allMapMarkers(trip()).flatMap(m=>m.refs.map(r=>r.key)));const missing=['bookings','wish'].flatMap(type=>trip()[type].filter(x=>(type!=='bookings'||x.kind==='Отель')&&!linked.has(type+':'+x.id)).map(item=>({type,item})));
-  const legacy=trip().route.filter(x=>locationOf(x)&&!trip().wish.some(w=>w.id===x.wishId||w.title.trim().toLowerCase()===x.title.trim().toLowerCase()));
-  return `<section class="map-world"><div id="trip-map" class="interactive-map"></div>${!navigator.onLine?'<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>':''}
-    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}<button type="button" class="btn subtle" data-action="map-locate" aria-label="Моё местоположение" title="Моё местоположение">${icon('pin')} Я</button></div></div><div class="map-filter-bar">${filters.map(([id,label])=>`<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
-    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list"><summary>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции${missing.length?' · без координат: '+missing.length:''}</summary>${mapFilter==='wish'?mapCollection():markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}">${m.section==='wish' ? placeBadge(m) : iconBadge('bed','peach')}<span><strong>${escape(m.title)}</strong><small>${escape(m.address || (m.section==='wish' ? placeLabel(trip().wish.find(item=>item.id===m.id)||m.preview) : labels[m.section]))}</small></span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${mapFilter!=='bookings'&&legacy.length?`<p class="meta">Места из прежних планов (не на карте):</p>${legacy.map(item=>button('Сохранить '+item.title,'route-to-place','subtle',actionData('route',item.id))).join('')}`:''}${mapFilter!=='wish'&&missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
-    </section>`;
+
+function mapCollectionRow(type, item, key = type + ':' + item.id) {
+  const visual = type === 'wish' ? placeBadge(item) : iconBadge('bed', 'peach');
+  return `<button type="button" class="map-place" data-action="map-pin" data-id="${escape(key)}">${visual}
+    <span><strong>${escape(item.title)}</strong><small>${escape(item.address || (type === 'wish' ? placeLabel(item) : labels[type]))}</small></span></button>`;
+}
+
+function mapCollectionBody() {
+  const markers = mapMarkers();
+  const linked = new Set(allMapMarkers(trip()).flatMap(marker => marker.refs.map(ref => ref.key)));
+  const missing = ['bookings', 'wish'].flatMap(type => trip()[type]
+    .filter(item => (type !== 'bookings' || item.kind === 'Отель') && !linked.has(type + ':' + item.id))
+    .map(item => ({ type, item })));
+  const legacy = trip().route.filter(item => locationOf(item) && !trip().wish.some(place =>
+    place.id === item.wishId || place.title.trim().toLowerCase() === item.title.trim().toLowerCase()));
+  const markerRows = markers.map(marker => mapCollectionRow(marker.section,
+    marker.preview || trip()[marker.section].find(item => item.id === marker.id), marker.key)).join('');
+  return `<button type="button" class="map-sheet-toggle" data-action="map-collection-toggle" aria-expanded="${mapCollectionOpen}" aria-controls="map-collection-items">
+      ${icon('arrow')}<span>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции</span></button>
+    <div id="map-collection-items" class="map-collection-items" ${mapCollectionOpen ? '' : 'hidden'}>
+      ${mapFilter === 'wish' ? mapCollection() : markerRows || '<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}
+      ${mapFilter !== 'bookings' && legacy.length ? `<p class="meta">Места из прежних планов</p>${legacy.map(item => button('Сохранить ' + item.title, 'route-to-place', 'subtle', actionData('route',item.id))).join('')}` : ''}
+      ${mapFilter !== 'wish' && missing.length ? `<p class="meta">Без координат</p>${missing.filter(({type}) => mapFilter === 'all' || mapFilter === type)
+        .map(({type,item}) => mapCollectionRow(type,item)).join('')}` : ''}
+    </div>`;
+}
+
+function placeActions(item, onMap = false) {
+  const point = locationOf(item);
+  const target = point ? point.lat + ',' + point.lng : item.address;
+  const planned = trip().route.some(event => event.wishId === item.id);
+  return `<div class="actions place-view-actions">
+      ${planned ? '<span class="club-tag tone-mint">В планах</span>' : button('В планы','plan-place','primary',actionData('wish',item.id))}
+      ${!onMap && point ? button('На карте','map-show','subtle',actionData('wish',item.id)) : ''}
+      ${target ? external(maps(target), 'В навигаторе') : ''}
+      ${button('Изменить','edit','subtle',actionData('wish',item.id))}
+    </div>`;
+}
+
+function placeDetails(item, onMap = false) {
+  return `${onMap ? '' : `<p class="place-category-label">${placeBadge(item)}${escape(placeLabel(item))}</p>`}
+    ${recordPhoto(item)}${item.address ? `<p class="meta">${escape(item.address)}</p>` : ''}${note(item)}
+    ${onMap ? '' : placeActions(item)}`;
+}
+
+function mapSelection() {
+  const marker = mapMarkerByKey(activePin);
+  if (marker) return marker;
+  const [type,id] = activePin.split(':');
+  if (!['wish','bookings'].includes(type)) return null;
+  const item = trip()[type].find(record => record.id === id);
+  return item && !locationOf(item) ? { key: activePin, section: type, id, title: item.title } : null;
+}
+
+function paintMapSheet(focus = false) {
+  const sheet = app.querySelector('#map-sheet');
+  if (!sheet) return;
+  const selected = mapSelection();
+  if (!selected) activePin = '';
+  sheet.dataset.view = selected ? 'place' : 'collection';
+  if (!selected) {
+    sheet.innerHTML = mapCollectionBody();
+    if (focus) sheet.querySelector('.map-sheet-toggle')?.focus({ preventScroll: true });
+    return;
+  }
+  const item = selected.preview || trip()[selected.section].find(record => record.id === selected.id);
+  const isPlace = selected.section === 'wish';
+  const actions = selected.preview
+    ? `${placePhoto(item)}<p class="meta">${escape(item.address || '')}</p><div class="actions">
+      ${button('В вишлист','map-preview-save','primary')}${button('В планы','map-preview-plan','subtle')}
+      ${external(maps(item.location.lat+','+item.location.lng), 'В навигаторе')}</div>`
+    : isPlace ? placeDetails(item, true)
+    : `${recordPhoto(item)}${note(item)}<div class="actions place-view-actions">
+      ${button('Открыть бронь','record','subtle',actionData('bookings',item.id))}
+      ${selected.point ? external(maps(selected.point.lat+','+selected.point.lng),'В навигаторе')
+        : button('Отметить на карте','map-edit','subtle',actionData('bookings',item.id))}</div>`;
+  sheet.innerHTML = `<div class="map-selection-head">
+      <button type="button" class="icon-button" data-action="map-dismiss" aria-label="Назад к коллекции">${icon('arrow')}</button>
+      ${isPlace ? placeBadge(item) : iconBadge('bed','peach')}
+      <div><h3>${escape(item.title)}</h3><p class="meta">${escape(isPlace ? placeLabel(item) : 'Бронирование')}</p></div>
+    </div><div class="map-selection-content">${actions}</div>
+    ${isPlace && !selected.preview ? `<div class="map-selection-footer">${placeActions(item, true)}</div>` : ''}`;
+  hydratePhotos(sheet);
+  if (focus) sheet.querySelector('[data-action="map-dismiss"]')?.focus({ preventScroll: true });
+}
+
+function mapPage() {
+  const filters = [['all','Все'],['bookings','Отель'],['wish','Места']];
+  return `<section class="map-world"><div id="trip-map" class="interactive-map"></div>${!navigator.onLine ? '<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>' : ''}
+    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}<button type="button" class="btn subtle" data-action="map-locate" aria-label="Моё местоположение" title="Моё местоположение">${icon('pin')} Я</button></div></div><div class="map-filter-bar">${filters.map(([id,label]) => `<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
+    <div class="map-floating-bottom"><section id="map-sheet" class="map-sheet" aria-label="Места на карте"></section></div></section>`;
 }
 function selectMapMarker(marker, move) {
-  if(!marker)return;activePin=marker.key;if(move)mapView?.focus(marker.point);
-  const details=document.querySelector('#map-marker');if(!details)return;details.hidden=false;
-  if(marker.preview){const p=marker.preview;details.innerHTML=`<div class="map-detail-head"><div>${placeBadge(p)}<h3>${escape(p.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${placePhoto(p)}<p class="meta">${escape(p.address||'')}</p>${button('В вишлист','map-preview-save','primary')}${button('В планы','map-preview-plan','subtle')}${external(maps(p.location.lat+','+p.location.lng),'В навигаторе')}`;return;}
-  const item=trip()[marker.section].find(x=>x.id===marker.id);
-  details.innerHTML=`<div class="map-detail-head"><div>${marker.section === 'wish' ? placeBadge(item) : iconBadge('bed','peach')}<h3>${escape(marker.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${recordPhoto(item)}${marker.address?`<p class="meta">${escape(marker.address)}</p>`:''}<div class="actions">${marker.refs.map(r=>button(labels[r.section],'record','subtle',actionData(r.section,r.id))).join('')}${marker.section==='wish'?button('В планы','plan-place','subtle',actionData('wish',marker.id)):''}${external(maps(marker.point.lat+','+marker.point.lng),'Открыть в навигаторе')}</div>`;hydratePhotos(details);
+  if (!marker) return;
+  activePin = marker.key;
+  if (move && marker.point) mapView?.focus(marker.point);
+  paintMapSheet(move);
 }
+
 function openMapSearch(){
   edit={type:'map-search'};document.querySelector('#editor-title').textContent='Найти место на карте';
   form.innerHTML=`<label class="field">Название или адрес<input name="query" required maxlength="200" placeholder="Например, кафе в Dubai Marina"></label><div id="map-local-results"></div><div id="photo-results" aria-live="polite"></div><p class="form-error" role="alert" hidden></p>${editActions('<button type="submit" class="btn primary">Найти</button>')}`;showEditor();
 }
 function checklistPanel(){const tasks=Object.entries(trip().settings.checklist||{}).filter(([,v])=>v!==null);return panel(iconBadge('check','mint')+'Чек-лист',`<div class="checklist-items">${tasks.map(([id,t])=>`<div class="checklist-row"><button type="button" class="chip" data-action="checklist-toggle" data-id="${id}" aria-pressed="${t.done}">${icon(t.done?'check':'plus')}</button><span class="${t.done?'task-done':''}">${escape(t.title)}</span>${button('×','checklist-delete','subtle',`data-id="${id}"`)}</div>`).join('')||'<p class="meta">Добавьте вещи и задачи для поездки.</p>'}</div><form id="checklist-form" class="inline-tool"><input name="title" maxlength="150" required placeholder="Новая задача" aria-label="Новая задача"><button class="btn primary" type="submit">+</button></form>`);}
-function converterPanel(){const opts=currencies.map(c=>`<option>${c}</option>`).join('');return `<div class="converter-details"><div class="converter-grid"><label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="100"></label><label class="field">Из валюты<select id="convert-from">${opts}</select></label><button type="button" class="chip convert-swap" data-action="convert-swap" aria-label="Поменять валюты местами">⇄</button><label class="field">В валюту<select id="convert-to">${currencies.map(c=>`<option ${c==='RUB'?'selected':''}>${c}</option>`).join('')}</select></label><output id="convert-result" class="convert-result" aria-live="polite"></output></div></div>`;}
+let converterFields = { amount: '100', from: 'AED', to: 'RUB' };
+const quoteDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
+function converterPanel() {
+  const options = selected => currencies.map(c => `<option ${c === selected ? 'selected' : ''}>${c}</option>`).join('');
+  return `<div class="converter-details"><div class="converter-grid">
+    <label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="${escape(converterFields.amount)}"></label>
+    <label class="field">Из валюты<select id="convert-from">${options(converterFields.from)}</select></label>
+    <button type="button" class="chip convert-swap" data-action="convert-swap" aria-label="Поменять валюты местами">⇄</button>
+    <label class="field">В валюту<select id="convert-to">${options(converterFields.to)}</select></label>
+    <output id="convert-result" class="convert-result" aria-live="polite"></output></div>
+    <p id="convert-rate-status" class="meta" role="status"></p><div class="actions converter-actions">
+      ${button('Обновить','converter-refresh','subtle')}
+      ${button(manualConverter ? 'Онлайн-курс' : 'Ручной курс','converter-mode','subtle')}
+    </div><a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a></div>`;
+}
 function currencyPanel(){const settings=trip().settings;return panel(iconBadge('transfer','yellow')+'Валюты',`<p class="rate-line">${escape(rateSummary())}</p><p class="rate-meta">${settings.ratesUpdatedAt?'Обновлено '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручной курс'}${settings.ratesMode==='auto'?' · авто':''} · доступно офлайн</p><details class="currency-settings-details"><summary>Настройки курса</summary><div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}${button('Настроить вручную','currency-settings','subtle')}</div></details>${settings.ratesMode==='auto'?'<a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a>':''}`,'','currency-panel');}
-function paintConverter(){const amount=app.querySelector('#convert-amount'),out=app.querySelector('#convert-result');if(!amount||!out)return;const rates=trip().settings.rates,a=app.querySelector('#convert-from').value==='AED'?1:rates[app.querySelector('#convert-from').value],b=app.querySelector('#convert-to').value==='AED'?1:rates[app.querySelector('#convert-to').value];out.textContent=a>0&&b>0&&amount.value!==''&&Number.isFinite(+amount.value)&&+amount.value>=0?money(+amount.value*a/b,app.querySelector('#convert-to').value):'Нет курса или суммы';}
+function paintConverter() {
+  const amount = app.querySelector('#convert-amount');
+  if (!amount || !state?.trip) return;
+  const from = app.querySelector('#convert-from').value, to = app.querySelector('#convert-to').value;
+  converterFields = { amount: amount.value, from, to };
+  const usingQuote = !manualConverter && cachedQuote;
+  const rates = usingQuote ? cachedQuote.rates : trip().settings.rates;
+  const value = Number(amount.value);
+  const output = app.querySelector('#convert-result');
+  output.textContent = rates[from] > 0 && rates[to] > 0 && amount.value !== '' && Number.isFinite(value) && value >= 0
+    ? money(value * rates[from] / rates[to], to) : 'Нет курса или суммы';
+  const fallback = usingQuote ? 'Курс получен ' + quoteDate.format(cachedQuote.fetchedAt) + ' · Дубай'
+    : manualConverter ? 'Ручной курс поездки' : 'Сохранённый курс поездки';
+  app.querySelector('#convert-rate-status').textContent = !navigator.onLine
+    ? 'Офлайн · ' + fallback : manualConverter ? fallback : quoteError ? quoteError + ' · ' + fallback : quoteRequest ? 'Обновляем курс…' : fallback;
+  const refresh = app.querySelector('[data-action="converter-refresh"]');
+  if (refresh) refresh.disabled = !navigator.onLine || Boolean(quoteRequest);
+}
+function setConverterMode(manual) {
+  manualConverter = manual;
+  try { localStorage.setItem(converterModeKey, manual ? 'manual' : 'auto'); } catch {}
+  const button = app.querySelector('[data-action="converter-mode"]');
+  if (button) button.textContent = manual ? 'Онлайн-курс' : 'Ручной курс';
+  paintConverter();
+}
+function updateDashboardQuote(force = false) {
+  if (!state?.trip || !navigator.onLine || (manualConverter && !force)) return Promise.resolve(null);
+  const run = fetchOnlineQuote(force);
+  paintConverter();
+  return run;
+}
 function settingsPage() {
   const settings = trip().settings;
   const share = state.joined ? '<p>Оба аккаунта подключены. Изменения синхронизируются при подключении к серверу.</p>' :
@@ -862,7 +1161,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.7',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.7.1',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -896,7 +1195,7 @@ function render() {
       if(old && fresh) { const wasOpen=old.querySelector('details')?.open; old.replaceWith(fresh); if(wasOpen && fresh.querySelector('details'))fresh.querySelector('details').open=true; }
     }
     mapView.setMarkers?.(mapMarkers());hydratePhotos(app);
-    if(activePin)selectMapMarker(mapMarkerByKey(activePin),false);
+    paintMapSheet();
     return;
   }
   app.innerHTML = { home, expenses, route: itinerary, map: mapPage, bookings, profile: settingsPage }[currentPage](finance);
@@ -909,7 +1208,7 @@ function render() {
       markers, view: mapCamera, onMarker: marker => selectMapMarker(marker, false), onPoint: point=>openEditor('wish',undefined,{location:point}),
       onView: view => { mapCamera = view; },
     });
-    if (activePin) requestAnimationFrame(() => { if (mapView) selectMapMarker(mapMarkerByKey(activePin), false); });
+    paintMapSheet();
   }
 }
 
@@ -1127,7 +1426,12 @@ function openRecord(type, id) {
   form.dataset.editorType='record';
   document.querySelector('#editor-title').textContent = item.title;
   const isBooking = type === 'bookings';
-  const isPlace = type === 'wish';
+  if (type === 'wish') {
+    form.innerHTML = placeDetails(item);
+    showEditor();
+    hydratePhotos(form);
+    return;
+  }
   const isRoute = type === 'route';
   const linkedPlace=isRoute&&trip().wish.find(w=>w.id===item.wishId);
   const when = [day(item.date), item.time, item.end ? day(item.end) : '', item.endTime].filter(Boolean).join(' · ');
@@ -1136,24 +1440,16 @@ function openRecord(type, id) {
   const payment = isBooking && item.paid ? ['Оплачено', day(item.paidDate)].filter(Boolean).join(' · ') : '';
   const info = [when, isRoute?'':amount, payment, item.address, item.reference ? 'Номер ' + item.reference : '',
     item.luggage ? 'Багаж: ' + item.luggage : '', item.travel ? 'В дороге ' + item.travel : ''].filter(Boolean);
-  const reviews = isPlace ? (item.reviews || []).map((review, i) => review
-    ? `<div><strong>${escape(trip().settings.names[i])}</strong>
-      <p class="meta">${escape([review.priority?'Обязательно посетить':'',review.verdict, review.rating ? review.rating + '/5' : ''].filter(Boolean).join(' · '))}</p>
-      ${review.comment ? `<p class="detail">${escape(review.comment)}</p>` : ''}</div>` : '').join('') : '';
+
   const navLink = isBooking ? external(item.link, 'Открыть бронь') : external(item.link, 'Открыть ссылку');
-  const source = item.source || (isPlace ? research(item.title + ' Dubai official ticket price') : '');
-  const placed = isPlace && trip().route.some(event => event.wishId === id);
-  const extra = (isPlace && !placed ? button('В маршрут', 'plan-place', 'subtle', actionData(type, id)) : '')
-    + (isPlace?button('Спросить AI','record-assistant','subtle',actionData(type,id)):'')
-    + (isPlace?button('Найти фото','record-photo','subtle',actionData(type,id)):'')
-    + (isPlace ? button(item.reviews?.[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData(type, id)) : '')
-    + '';
-  form.innerHTML = `${isPlace || linkedPlace ? `<p class="place-category-label">${placeBadge(linkedPlace || item)}${escape(placeLabel(linkedPlace || item))}</p>` : ''}${recordPhoto(item)||(!item.photoHidden?recordPhoto(linkedPlace):'')||(isBooking&&item.kind==='Отель'?'<div class="hotel-photo-placeholder">'+iconBadge('bed','peach')+'<span>Фото отеля можно добавить при редактировании</span></div>':'')}${isBooking&&item.kind==='Отель'?hotelFacts(item,amount,payment):`<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>`}
-    ${note(item)}${fileLinks(isBooking||isRoute?(item.files||[]).filter(f=>!isImageFile(f)):item.files)}${reviews ? `<div class="reviews">${reviews}</div>` : ''}
-    <div class="actions record-links">${isBooking||isPlace?mapLink(type,item):''}${extra}${isRoute?'':navLink}
-    ${isPlace&&item.address ? external(maps(item.address), 'Google Maps') : ''}${isPlace?external(source, 'Цена и источник'):''}</div>
+  form.innerHTML = `${linkedPlace ? `<p class="place-category-label">${placeBadge(linkedPlace)}${escape(placeLabel(linkedPlace))}</p>` : ''}
+    ${recordPhoto(item)||(!item.photoHidden?recordPhoto(linkedPlace):'')||(isBooking&&item.kind==='Отель'?'<div class="hotel-photo-placeholder">'+iconBadge('bed','peach')+'<span>Фото отеля можно добавить при редактировании</span></div>':'')}
+    ${isBooking&&item.kind==='Отель'?hotelFacts(item,amount,payment):`<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>`}
+    ${note(item)}${fileLinks(isBooking||isRoute?(item.files||[]).filter(f=>!isImageFile(f)):item.files)}
+    <div class="actions record-links">${isBooking?mapLink(type,item):''}${isRoute?'':navLink}</div>
     <p class="form-error" role="alert" hidden></p>`
     + editActions(button('Изменить', 'edit', 'primary', actionData(type, id)));
+
   showEditor();hydratePhotos(form);
 }
 
@@ -1520,7 +1816,7 @@ async function saveEditor(event) {
     if(draft.batchDraft&&assistantBatch){assistantBatch.drafts=assistantBatch.drafts.filter(d=>d!==draft.batchDraft);if(assistantBatch.drafts.length)openAssistant();else{assistantBatch=null;dialog.close();}}else dialog.close();
     if(draft.mapPreviewSave){mapPreview=null;activePin='';if(page()==='map')render();}
     if(draft.planAfterSave){const place=trip().wish.find(w=>w.title===text('title'));if(place)openEditor('route',undefined,{...place,id:undefined,wishId:place.id,date:selectedDay||trip().settings.start||today()});}
-    notify('Сохранено');
+    notify(newUploads.length && pendingOffline() ? 'Фото сохранено на устройстве · ожидает отправки' : 'Сохранено');
   } catch (error) { showError(form, error); }
   finally { submit.disabled = false; }
 }
@@ -1632,6 +1928,7 @@ app.addEventListener('submit', async event => {
     }
     history.replaceState(null, '', '#home');
     render();
+    void updateDashboardQuote().catch(() => {});
   } catch (error) { showError(target, error); }
   finally { submit.disabled = false; }
 });
@@ -1659,6 +1956,17 @@ async function actions(event) {
   const { action, type, id, date, mode, food } = control.dataset;
   try {
     if (action === 'remove-avatar' && ['0','1'].includes(id)) { await changeTrip(next=>{next.settings.avatars={...(next.settings.avatars||{}),[id]:''};});localStorage.removeItem(avatarKey(Number(id)));return; }
+    if (action === 'converter-refresh') {
+      setConverterMode(false);
+      if (await updateDashboardQuote(true)) notify('Курс обновлён');
+      return;
+    }
+    if (action === 'converter-mode') {
+      setConverterMode(!manualConverter);
+      if (manualConverter) openEditor('settings', undefined, { currencyOnly: true });
+      else void updateDashboardQuote().catch(() => {});
+      return;
+    }
     if(action==='convert-swap'){const a=app.querySelector('#convert-from'),b=app.querySelector('#convert-to');[a.value,b.value]=[b.value,a.value];paintConverter();return;}
     if (action === 'assistant') openAssistant(type);
     if (action === 'record-assistant') openAssistant(type,id);
@@ -1679,6 +1987,11 @@ async function actions(event) {
     if(action==='quick-expense') openEditor('expenses',undefined,{quick:true,date:today()});
     if(action==='global-search') openGlobalSearch();
     if(action==='search-checklist'){dialog.close();location.hash='profile';setTimeout(()=>document.querySelector('#checklist-form')?.scrollIntoView({block:'center'}),80);return;}
+    if (action === 'photo-retry') {
+      const img = control.closest('.attached-photo').querySelector('img[data-photo-ids]');
+      void hydratePhoto(img);
+      return;
+    }
     if(action==='map-search') openMapSearch();
     if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p,...markerCategory(p)};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
     if(action==='map-preview-plan'){const p=mapPreview?.preview;if(p){const existing=trip().wish.find(w=>w.title.toLowerCase()===p.title.toLowerCase());if(existing){openEditor('route',undefined,{...existing,id:undefined,wishId:existing.id,date:selectedDay||trip().settings.start||today()});}else{openEditor('wish',undefined,p);edit.mapPreviewSave=true;edit.planAfterSave=true;}}return;}
@@ -1687,7 +2000,8 @@ async function actions(event) {
     if(action==='checklist-toggle'||action==='checklist-delete'){if(action==='checklist-delete'&&!confirm('Удалить задачу?'))return;await changeTrip(next=>{const item=next.settings.checklist?.[id];if(!item)return;next.settings.checklist={...next.settings.checklist,[id]:action==='checklist-delete'?null:{...item,done:!item.done}};});return;}
     if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();mapView?.focus(m.point,15);}return;}
     if(action==='map-spend'){const m=mapMarkerByKey(id);if(m)openEditor('expenses',undefined,{quick:true,date:today(),title:m.title,location:m.point,category:m.type==='food'?'Еда':'Другое'});}
-    if(action==='map-dismiss'){activePin='';if(mapPreview){mapPreview=null;render();}else document.querySelector('#map-marker').hidden=true;}
+    if (action === 'map-dismiss') { activePin = ''; mapCollectionOpen = true; if (mapPreview) { mapPreview = null; render(); } paintMapSheet(true); return; }
+    if (action === 'map-collection-toggle') { mapCollectionOpen = !mapCollectionOpen; paintMapSheet(true); return; }
     if(action==='map-filter-chip'){mapFilter=mode;mapPreview=null;activePin='';render();}
     if (action === 'add-menu') openAddMenu(type || '', date);
     if (action === 'choose-day') {
@@ -1728,7 +2042,12 @@ async function actions(event) {
       if (page() === 'map' && marker) {mapCamera={center:marker.point,zoom:15};render();mapView?.focus(marker.point,15);}
       else if (marker) { mapCamera = { center: marker.point, zoom: 15 }; location.hash = 'map'; }
     }
-    if (action === 'map-pin') selectMapMarker(mapMarkerByKey(id), true);
+    if (action === 'map-pin') {
+      const marker = mapMarkerByKey(id);
+      if (marker) selectMapMarker(marker, true);
+      else { activePin = id; paintMapSheet(true); }
+      return;
+    }
     if (action === 'download') {
       control.disabled = true;
       let file=offlineDoc?.uploads?.find(f=>f.id===id)?.blob||offlineDoc?.fileCache?.find(f=>f.id===id)?.blob;
@@ -1862,11 +2181,23 @@ async function refresh() {
 setInterval(refresh, cloud ? 15_000 : 4000);
 document.addEventListener('visibilitychange', refresh);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) {void loadWeather();void refreshRates().catch(()=>{});} });
-window.addEventListener('online', () => { paintSync(); void loadWeather(); void syncOffline();void refreshRates().catch(()=>{}); });
-window.addEventListener('offline', paintSync);
+window.addEventListener('online', () => {
+  paintSync();
+  for (const img of document.querySelectorAll('img[data-photo-error]')) void hydratePhoto(img);
+  if (bootFailed) void connectTrip();
+  void loadWeather();
+  void syncOffline();
+  void updateDashboardQuote(true).catch(() => {});
+  void refreshRates().catch(() => {});
+});
+window.addEventListener('offline', () => { paintSync(); paintConverter(); });
 let lastDubaiDate=today();
 setInterval(() => { if (state?.trip && ['home','route'].includes(page())) {const date=today();if(date!==lastDubaiDate&&!dialog.open){lastDubaiDate=date;render();}void loadWeather();void refreshRates().catch(()=>{});} }, 60000);
-try {
+let bootFailed = false, connecting = false;
+async function connectTrip() {
+ if (connecting) return;
+ connecting = true;
+ try {
   if (!local && !cloud) throw new Error('Для этой копии приложения ещё не задан адрес Yandex Cloud Functions.');
   if(cloud) await initOffline();
   if(offlineDoc) { showLocal(); render(); void syncOffline(); }
@@ -1876,10 +2207,17 @@ try {
     if(cloud && offlineKey && state?.trip) { try { await persistOffline({base:state,local:state.trip}); } catch { offlineKey=''; offlineError='Локальное хранилище недоступно'; } }
     render();
   }
-} catch (error) {
-  app.innerHTML = `<section class="panel"><h1>Сервер недоступен</h1><p>${escape(error.message)} <a href="./">Обновить страницу</a></p></section>`;
+  bootFailed = false;
+  void updateDashboardQuote().catch(() => {});
+  void refreshRates().catch(() => {});
+ } catch (error) {
+  bootFailed = true;
+  app.innerHTML = `<section class="panel"><h1>Поездку пока не удалось открыть</h1><p>${escape(error.message)}</p>
+    <button type="button" id="retry-trip" class="btn primary">Повторить подключение</button></section>`;
+  app.querySelector('#retry-trip').onclick = event => { event.currentTarget.disabled = true; void connectTrip(); };
+ } finally { connecting = false; }
 }
-void refreshRates().catch(()=>{});
+await connectTrip();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('./sw.js', appRoot),{updateViaCache:'none'}).then(reg=>{reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker||!navigator.serviceWorker.controller)return;worker.addEventListener('statechange',()=>{if(worker.state==='activated')notify('Новая версия готова · Профиль → Проверить обновления');});});}).catch(() => {});
 
 // Prevent accidental page zoom while leaving Leaflet touch gestures intact.

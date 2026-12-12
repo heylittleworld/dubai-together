@@ -21,7 +21,7 @@ const settings={start:'2026-12-18',end:'2026-12-21'};
 for(const [date,status] of [['2026-12-11','7'],['2026-12-18','День 1 из 4'],['2026-12-21','День 4 из 4'],['2026-12-22','Завершена']])assert(widget(settings,daysBetween(date,settings.start),'4 дня',date).includes(status));
 assert(src.includes("timeZone: 'Asia/Dubai'"));
 // Correct AED conversion, original transaction rates and USD settlement remain unchanged on changing display rates.
-const parseRates=new Function(extract('function ratePayload(','let ratesPending=')+'return ratePayload;')();
+const parseRates=new Function(extract('function ratePayload(','const converterCacheKey =')+'return ratePayload;')();
 const fx=parseRates({result:'success',base_code:'USD',rates:{AED:3.6725,RUB:90},time_last_update_unix:1760000000});
 assert.equal(fx.rates.USD,3.6725);assert.equal(fx.rates.RUB,3.6725/90);assert.equal(fx.ratesMode,'auto');
 assert.throws(()=>parseRates({result:'success',base_code:'EUR',rates:{AED:3.6,RUB:90},time_last_update_unix:1760000000}));assert.throws(()=>parseRates({result:'success',base_code:'USD',rates:{AED:3.6,RUB:0},time_last_update_unix:1760000000}));
@@ -31,7 +31,12 @@ ledger.transfers=[{id:randomUUID(),title:'Settlement',date:'2026-12-18',note:'',
 assert(validTrip(ledger));assert.equal(finances(ledger).debt,0);assert.equal(toFils(100,3.6725),36725);assert.equal(finances(ledger).total,73450);const old=finances(ledger);Object.assign(ledger.settings,fx);assert(validTrip(ledger));assert.deepEqual(finances(ledger),old);assert.equal(ledger.transfers[0].rate,3.6725);
 const currencyHelpers=new Function('appRoot','currencies','localStorage','trip','money',extract('const displayCurrencyKey','function currencySwitch()')+'return {displayCurrency,fils};')({pathname:'/'},['AED','RUB','USD'],{getItem:()=> 'USD'},()=>ledger,(v,c)=>({v,c}));assert.equal(currencyHelpers.fils(36725).c,'USD');assert.equal(currencyHelpers.fils(36725).v,100);
 // Actual photo markup uses an image placeholder and authenticated blob fetch, not the filename.
-const photoMarkup=new Function('validPlacePhoto','escape','external',extract('const placePhoto =','let photoUrls=')+'return recordPhoto;')(validPlacePhoto,String,()=> '');const f=photoMarkup({title:'Hotel',files:[{id:'image-id',name:'hotel.jpg'}]});assert(f.includes('data-photo-id="image-id"'));assert(!f.includes('hotel.jpg'));assert(src.includes("apiFetch('attachments/'+id)"));assert(src.includes('photoUrl(img.dataset.photoId)'));
+const photoMarkup=new Function('validPlacePhoto','escape','external',extract('const placePhoto =','let photoUrls =')+'return recordPhoto;')(validPlacePhoto, value=>String(value).replaceAll('"','&quot;'),()=> '');
+const thumbnail=photoMarkup({title:'Hotel',files:[{id:'image-id',name:'hotel.jpg'}]});
+assert(thumbnail.includes('data-photo-ids="[&quot;image-id&quot;]"'));
+assert(!thumbnail.includes('hotel.jpg'));
+assert(src.includes("apiFetch('attachments/' + id)"));
+assert(src.includes('await photoUrl(id)'));
 assert(src.includes('picker-confirm'));assert(src.includes('pointPicker?.getCenter?.()'));assert(!src.includes('mapView.setView(mapCamera)'));
 // Leaflet contract with simulated DOM: markers, camera, filter, error and cleanup. No real network/tiles.
 class Node {constructor(){this.children=[];this.style={setProperty(){}};this.classList={add(){},toggle(){}};this.clientWidth=390;this.clientHeight=700;}append(...nodes){this.children.push(...nodes);}setAttribute(){}addEventListener(){} }
