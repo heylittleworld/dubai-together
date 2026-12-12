@@ -1376,3 +1376,20 @@ body:has(#app[data-section=map]) #sync-status{position:fixed;top:calc(var(--safe
 .map-retry{display:block;margin-top:6px;border:1px solid #d5c6e8;border-radius:16px;background:#fff;color:#654980;padding:6px 12px;}
 @media (max-width:350px){.currency-panel .converter-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.currency-panel .converter-grid .field:first-child{grid-column:1/-1;}}
 #app[data-section=expenses]:not([data-section=home]):not([data-section=map])>.sections.expense-stack{gap:14px;}
+
+/* v7.6 mobile polish */
+button,a,.chip,.day-tile{touch-action:manipulation;}
+.day[tabindex="-1"]:focus{outline:none;}
+.day .club-day-panel .section-head{border-top:0;box-shadow:none;}
+#editor .form-pair,.form-pair{grid-template-columns:repeat(2,minmax(0,1fr));min-width:0;}
+.form-pair>.field,.form-pair input,.form-pair select{min-width:0;width:100%;max-width:100%;box-sizing:border-box;}
+.form-pair input[type=time],.form-pair input[type=date]{-webkit-appearance:none;appearance:none;text-align:left;padding-inline:8px;}
+.map-list[open]{max-height: min(60dvh,520px);overflow-y:auto;overscroll-behavior:contain;background:#f8f2fdf5!important;}
+.map-list[open] summary{position:sticky;top:0;padding:8px 0;background:#f8f2fd;z-index:1;}
+#app[data-section=expenses] .ledger-entry{background:linear-gradient(145deg,#fffdfef5,#eee5f8ee);border-color:#fff;box-shadow:0 4px 12px #7153961a;}
+.home-converter .converter-grid{display:grid;grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr);gap:8px;align-items:end;}
+.home-converter .converter-grid>.field:first-child,.home-converter .convert-result{grid-column:1/-1;}
+.home-converter .converter-grid .field{min-width:0;margin:0;font-size:.73rem;}
+.home-converter .converter-grid input,.home-converter .converter-grid select{width:100%;min-width:0;box-sizing:border-box;padding:8px;}
+.home-converter .convert-swap{width:40px;height:40px;padding:0;min-width:0;align-self:end;font-size:1.2rem;}
+.home-converter .convert-result{padding:10px;border-radius:16px;background:#fff9;font-size:1.1rem;}

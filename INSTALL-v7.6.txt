@@ -1,0 +1,10 @@
+Dubai Together v7.6 — предварительный патч поверх v7.5
+Распаковать с заменой файлов. Не удалять данные приложения.
+В PowerShell из каталога проекта:
+node tests/v7.4-fixes.mjs
+node tests/v7.5-polish.mjs
+git add app.js styles.css map.js sw.js index.html public/app.mjs public/styles.css public/map.mjs public/sw.js public/index.html tests/v7.5-polish.mjs INSTALL-v7.6.txt
+git commit -m "v7.6 Mobile polish and photo recovery"
+git push origin main
+Серверные файлы и SQL не изменены. Leaflet сохраняется от v7.5.
+Проверить версию v7.6 в профиле. Проверить фото после перезапуска на обоих устройствах, поиск и подложку на iPhone. Реальные облачные файлы и внешний источник тайлов не проверены. Английские подписи зависят от источника. Ограничения масштабирования зависят от Safari. Не удалять исходные фото.
