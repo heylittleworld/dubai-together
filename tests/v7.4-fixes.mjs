@@ -6,7 +6,7 @@ import {mountMap, validLocation, locationFromLink} from '../map.js';
 const src=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const extract=(a,b)=>{const start=src.indexOf(a),end=src.indexOf(b,start);assert(start>=0&&end>start);return src.slice(start,end);};
 const locationOf=item=>validLocation(item.location)?item.location:locationFromLink(item.mapUrl||item.link);
-const mapHelpers=new Function('locationOf','foodItem',extract('function allMapMarkers(t)','function mapMarkers()')+'return {allMapMarkers,countMapCollection};')(locationOf,item=>!!item.food);
+const mapHelpers=new Function('locationOf','foodItem','markerCategory',extract('function allMapMarkers(t)','function mapMarkers()')+'return {allMapMarkers,countMapCollection};')(locationOf,item=>!!item.food,item=>({category:item.category||'favorite'}));
 const trip=structuredClone(initialTrip);const point={lat:25.198,lng:55.271};
 const base=title=>({id:randomUUID(),title,date:'',note:'',files:[],address:'',link:''});
 trip.wish=[{...base('Museum'),location:point,price:null},{...base('Museum'),location:point,price:null},{...base('Cafe'),price:null}];

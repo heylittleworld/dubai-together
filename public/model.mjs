@@ -1,4 +1,7 @@
 export const currencies = ['AED', 'RUB', 'USD'];
+export const placeCategories = ['shopping', 'landmark', 'restaurant', 'cafe', 'viewpoint', 'beach', 'museum', 'entertainment', 'park', 'photo', 'transport', 'wellness', 'hotel', 'favorite', 'other'];
+export const validPlaceCategory = value => placeCategories.includes(value);
+
 export const categories = ['Проживание', 'Перелёт', 'Транспорт', 'Еда', 'Развлечения', 'Покупки', 'Другое'];
 
 export const initialTrip = {
@@ -125,5 +128,5 @@ export function validTrip(trip) {
       && (v.free === undefined || typeof v.free === 'boolean') && split(v)
       && (v.amount !== 0 ? !v.free && money(v) : (!v.paid || v.free) && currencies.includes(v.currency) && v.rate === 1))
     && rows(trip.wish, v => str(v.address) && url(v.link) && estimate(v.price) && source(v)
-      && (v.area === undefined || str(v.area, 80)) && (v.food === undefined || typeof v.food === 'boolean') && reviews(v.reviews));
+      && (v.area === undefined || str(v.area, 80)) && (v.food === undefined || typeof v.food === 'boolean') && (v.category === undefined || validPlaceCategory(v.category)) && reviews(v.reviews));
 }

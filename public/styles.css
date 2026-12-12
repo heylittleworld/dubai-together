@@ -1393,3 +1393,39 @@ button,a,.chip,.day-tile{touch-action:manipulation;}
 .home-converter .converter-grid input,.home-converter .converter-grid select{width:100%;min-width:0;box-sizing:border-box;padding:8px;}
 .home-converter .convert-swap{width:40px;height:40px;padding:0;min-width:0;align-self:end;font-size:1.2rem;}
 .home-converter .convert-result{padding:10px;border-radius:16px;background:#fff9;font-size:1.1rem;}
+
+/* v7.7 place categories */
+.place-color-shopping { --tone-ink: #A34D79; --tone: #F4DDEA; }
+.place-color-landmark { --tone-ink: #7852A8; --tone: #E7DDF8; }
+.place-color-restaurant { --tone-ink: #AC6739; --tone: #F9E3D0; }
+.place-color-cafe { --tone-ink: #896044; --tone: #EFE0D4; }
+.place-color-viewpoint { --tone-ink: #546FA8; --tone: #DCE4F9; }
+.place-color-beach { --tone-ink: #368B81; --tone: #D5EFE9; }
+.place-color-museum { --tone-ink: #9360AF; --tone: #EADCF5; }
+.place-color-entertainment { --tone-ink: #BC6589; --tone: #F5DCE7; }
+.place-color-park { --tone-ink: #54865B; --tone: #DCEEDD; }
+.place-color-photo { --tone-ink: #7963AA; --tone: #E4DFF6; }
+.place-color-transport { --tone-ink: #507BA7; --tone: #DDE8F4; }
+.place-color-wellness { --tone-ink: #AE71A6; --tone: #F1DFEF; }
+.place-color-hotel { --tone-ink: #A67444; --tone: #F5E5CE; }
+.place-color-favorite { --tone-ink: #B85B80; --tone: #F7DDE6; }
+.place-color-other { --tone-ink: #82729C; --tone: #E5E0F0; }
+
+.leaflet-viewport .leaflet-trip-pin.place-pin {
+  color: var(--tone-ink); background: linear-gradient(145deg, #fff 5%, var(--tone) 92%);
+  border: 1.5px solid #fff; box-shadow: 0 3px 8px #42345d46, inset 0 1px 2px #fff;
+}
+.place-pin .ui-icon { width: 21px; height: 21px; }
+.place-category-picker .category-options { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+.place-category-picker .category-options label > span { min-height: 48px; color: var(--ink); }
+.place-category-picker .category-options .ui-icon { color: var(--tone-ink); }
+.place-category-picker .category-options input:checked + span {
+  color: var(--ink); background: var(--tone); box-shadow: inset 0 0 0 2px var(--tone-ink);
+}
+.place-category-label, .map-floating-bottom .map-place { display: flex; align-items: center; gap: 8px; }
+.map-floating-bottom .map-place > span:not(.icon-badge) { display: grid; min-width: 0; }
+.map-floating-bottom .map-place .icon-badge { display: grid; color: var(--tone-ink); }
+#map-place-category { min-height: 44px; margin-block-end: 6px; }
+@media (max-width: 355px) {
+  .place-category-picker .category-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

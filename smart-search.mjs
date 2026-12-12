@@ -22,6 +22,31 @@ async function commonsPhotos(pages){
     }));
   }catch{return new Map();}
 }
+
+const placeCategoryRules = [
+  ['cafe', /\bcatering\.cafe\b/, { amenity: ['cafe'] }],
+  ['restaurant', /\bcatering\.(?:restaurant|fast_food)\b/, { amenity: ['restaurant', 'fast_food', 'food_court'] }],
+  ['viewpoint', /\btourism\.viewpoint\b/, { tourism: ['viewpoint'] }],
+  ['museum', /\b(?:entertainment\.museum|tourism\.museum|entertainment\.culture\.gallery)\b/, { tourism: ['museum', 'gallery'] }],
+  ['hotel', /\baccommodation\.hotel\b/, { tourism: ['hotel', 'motel', 'resort'] }],
+  ['shopping', /^commercial(?:\.|$)/, { shop: ['mall', 'department_store', 'supermarket'] }],
+  ['beach', /\b(?:beach|natural\.sand\.beach)\b/, { natural: ['beach'] }],
+  ['wellness', /\b(?:healthcare|service|leisure|sport)\.(?:spa|wellness)\b/, { leisure: ['spa'], amenity: ['spa'], shop: ['massage'] }],
+  ['park', /\bleisure\.(?:park|garden)\b/, { leisure: ['park', 'garden', 'nature_reserve'] }],
+  ['entertainment', /\b(?:entertainment|leisure\.amusement)\b/, { tourism: ['theme_park', 'zoo', 'aquarium'], amenity: ['cinema', 'theatre'] }],
+  ['transport', /^(?:public_transport|airport)(?:\.|$)/, { public_transport: ['station', 'stop_position', 'platform'], railway: ['station', 'halt', 'tram_stop'], amenity: ['bus_station', 'ferry_terminal'], aeroway: ['aerodrome', 'terminal'] }],
+  ['landmark', /\btourism\.(?:sights|attraction)\b/, { tourism: ['attraction'], historic: ['monument', 'memorial', 'castle', 'archaeological_site'] }],
+];
+
+function geoapifyCategory(properties) {
+  const reported = [properties.category, ...(Array.isArray(properties.categories) ? properties.categories : [])];
+  const tags = properties.datasource?.raw || {};
+  // Prefer specific OSM tags to a broader provider category such as tourism.sights.
+  return placeCategoryRules.find(([, , match]) =>
+    Object.entries(match).some(([key, values]) => values.includes(tags[key])))?.[0]
+    || placeCategoryRules.find(([, match]) => reported.some(value => typeof value === 'string' && match.test(value)))?.[0];
+}
+
 export async function searchPlaces(query, provider='auto') {
   if(typeof query!=='string'||!query.trim()||query.length>200)throw fail(400,'Введите название места до 200 символов.');
   query=query.trim();
@@ -34,7 +59,7 @@ export async function searchPlaces(query, provider='auto') {
     for(const [k,v] of Object.entries({text:query,filter:'countrycode:ae',bias:'proximity:55.2708,25.2048',limit:'6',lang:'en',apiKey:key}))u.searchParams.set(k,v);
     const data=await request(u);
     const result={provider:'Geoapify / OpenStreetMap',results:(data.features||[]).slice(0,6).map(f=>{
-      const p=f.properties||{};return {title:clean(p.name||p.address_line1||p.formatted),address:clean(p.formatted),location:{lat:p.lat,lng:p.lon},link:'https://www.openstreetmap.org/?mlat='+encodeURIComponent(p.lat)+'&mlon='+encodeURIComponent(p.lon),source:'https://www.openstreetmap.org/copyright',note:'Данные: Geoapify / OpenStreetMap',area:clean(p.district||p.suburb||p.city,80)};
+      const p=f.properties||{};const category=geoapifyCategory(p);return { ...(category ? {category} : {}), title:clean(p.name||p.address_line1||p.formatted),address:clean(p.formatted),location:{lat:p.lat,lng:p.lon},link:'https://www.openstreetmap.org/?mlat='+encodeURIComponent(p.lat)+'&mlon='+encodeURIComponent(p.lon),source:'https://www.openstreetmap.org/copyright',note:'Данные: Geoapify / OpenStreetMap',area:clean(p.district||p.suburb||p.city,80)};
     }).filter(p=>p.title&&Number.isFinite(p.location.lat)&&Number.isFinite(p.location.lng))};
     if(result.results.length||provider!=='auto')return result;
     }catch(error){if(provider!=='auto')throw error;console.warn('Geoapify search failed; trying reference search',error.status||error.name);}

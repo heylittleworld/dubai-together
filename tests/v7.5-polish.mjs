@@ -18,12 +18,12 @@ assert(!app.includes('Общий лимит можно задать в проф�
 assert(section("else if (type === 'settings') {\n      const start", "} else if (type === 'review')").includes('next.settings = {...next.settings,...settings}'));
 assert(!section("else if (type === 'settings') {\n      const start", "} else if (type === 'review')").includes("numeric('budget')"));
 assert(app.includes('Object.assign(next.settings,{budget,personal})'));
-assert(app.includes('Версия приложения · v7.6'));
+assert.match(app, /Версия приложения · v7\.\d+/);
 assert(css.includes('.expense-stack>.settlement{position:static;padding:16px;margin:0;}'));
 assert(css.includes('border-radius:23px;box-shadow:inset 0 1px 2px'));
 assert(map.includes('lib.map(viewport'));assert(!map.includes('new lib.Map('));assert(map.includes('lib.tileLayer('));
 assert(map.includes('window.L?.map'));assert(map.includes('tileerror'));assert(map.includes('getCenter:center'));
-assert(read('sw.js').includes("'v22'"));assert(read('sw.js').includes('./vendor/leaflet.js'));
+assert.match(read('sw.js'), /const CACHE = prefix \+ 'v\d+';/);assert(read('sw.js').includes('./vendor/leaflet.js'));
 assert(read('sw.js').includes('cache.add(new Request(url,{cache:\'reload\'})).catch(()=>{})'));
 assert(read('install-map-engine.ps1').includes('leaflet@1.9.4'));
 assert(read('prepare-cloud.mjs').includes("['leaflet.js','leaflet.css','LEAFLET-LICENSE.txt']"));

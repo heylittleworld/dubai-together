@@ -1,4 +1,4 @@
-import { categories, currencies, finances, forecast, toFils, validTrip, validPlacePhoto } from './model.js';
+import { placeCategories, validPlaceCategory, categories, currencies, finances, forecast, toFils, validTrip, validPlacePhoto } from './model.js';
 import { bookingDraft, isFood, planDraft } from './import.js';
 import { cloudFunctionUrl } from './config.js';
 import { locationFromLink, mountMap, validLocation } from './map.js';
@@ -59,8 +59,64 @@ const iconPaths = {
   plus: 'M12 5v14M5 12h14', check: 'm5 12 4 4 10-10',
   arrow: 'm9 6 6 6-6 6', close: 'm6 6 12 12M18 6 6 18',
 };
+/* Lucide SVGs (https://lucide.dev), revision bc3f40176b3c9a1a1a926652a1c4de414d8d6356.
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+The MIT License (MIT) (for shopping-bag, derived from Feather)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const lucideIcons = {
+  'shopping-bag': '<path d="M16 10a4 4 0 0 1-8 0" /><path d="M3.103 6.034h17.794" /><path d="M3.4 5.467a2 2 0 0 0-.4 1.2V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6.667a2 2 0 0 0-.4-1.2l-2-2.667A2 2 0 0 0 17 2H7a2 2 0 0 0-1.6.8z" />',
+  'landmark': '<path d="M10 18v-7" /><path d="M11.119 2.205a2 2 0 0 1 1.762 0l7.84 3.846A.5.5 0 0 1 20.5 7h-17a.5.5 0 0 1-.22-.949z" /><path d="M14 18v-7" /><path d="M18 18v-7" /><path d="M3 22h18" /><path d="M6 18v-7" />',
+  'utensils': '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2" /><path d="M7 2v20" /><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2zm0 0v7" />',
+  'coffee': '<path d="M10 2v2" /><path d="M14 2v2" /><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1" /><path d="M6 2v2" />',
+  'binoculars': '<path d="M10 10h4" /><path d="M19 7V4a1 1 0 0 0-1-1h-2a1 1 0 0 0-1 1v3" /><path d="M20 21a2 2 0 0 0 2-2v-3.851c0-1.39-2-2.962-2-4.829V8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v11a2 2 0 0 0 2 2z" /><path d="M22 16H2" /><path d="M4 21a2 2 0 0 1-2-2v-3.851c0-1.39 2-2.962 2-4.829V8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v11a2 2 0 0 1-2 2z" /><path d="M9 7V4a1 1 0 0 0-1-1H6a1 1 0 0 0-1 1v3" />',
+  'tree-palm': '<path d="M13 8c0-2.76-2.46-5-5.5-5S2 5.24 2 8h2l1-1 1 1h4" /><path d="M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5h-3l-1-1-1 1h-3" /><path d="M5.89 9.71c-2.15 2.15-2.3 5.47-.35 7.43l4.24-4.25.7-.7.71-.71 2.12-2.12c-1.95-1.96-5.27-1.8-7.42.35" /><path d="M11 15.5c.5 2.5-.17 4.5-1 6.5h4c2-5.5-.5-12-1-14" />',
+  'palette': '<path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" />',
+  'ferris-wheel': '<circle cx="12" cy="12" r="2" /><path d="M12 2v4" /><path d="m6.8 15-3.5 2" /><path d="m20.7 7-3.5 2" /><path d="M6.8 9 3.3 7" /><path d="m20.7 17-3.5-2" /><path d="m9 22 3-8 3 8" /><path d="M8 22h8" /><path d="M18 18.7a9 9 0 1 0-12 0" />',
+  'trees': '<path d="M10 10v.2A3 3 0 0 1 8.9 16H5a3 3 0 0 1-1-5.8V10a3 3 0 0 1 6 0" /><path d="M7 16v6" /><path d="M13 19v3" /><path d="M12 19h8.3a1 1 0 0 0 .7-1.7L18 14h.3a1 1 0 0 0 .7-1.7L16 9h.2a1 1 0 0 0 .8-1.7L13 3l-1.4 1.5" />',
+  'camera': '<path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z" /><circle cx="12" cy="13" r="3" />',
+  'train-front': '<path d="M8 3.1V7a4 4 0 0 0 8 0V3.1" /><path d="m9 15-1-1" /><path d="m15 15 1-1" /><path d="M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z" /><path d="m8 19-2 3" /><path d="m16 19 2 3" />',
+  'sparkles': '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /><path d="M20 2v4" /><path d="M22 4h-4" /><circle cx="4" cy="20" r="2" />',
+  'bed-double': '<path d="M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8" /><path d="M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4" /><path d="M12 4v6" /><path d="M2 18h20" />',
+  'heart': '<path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5" />',
+  'map-pin': '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" />',
+};
 const icon = name => `<svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name] || iconPaths.spark}"/></svg>`;
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${lucideIcons[name] || `<path d="${iconPaths[name] || iconPaths.spark}"/>`}</svg>`;
 const categoryVisual = {
   Проживание: ['bed', 'peach'], Перелёт: ['plane', 'lilac'], Транспорт: ['car', 'mint'],
   Еда: ['food', 'pink'], Развлечения: ['spark', 'yellow'], Покупки: ['shop', 'peach'], Другое: ['spark', 'blue'],
@@ -605,6 +661,28 @@ function dateList() {
 
 const foodItem = item => item.food ?? isFood(item.title);
 const bookingVisual = item => categoryVisual[bookingCategory[item.kind]] || categoryVisual.Другое;
+const placeVisuals = {
+  shopping: ['shopping-bag', 'ТЦ / Шопинг', 'Шопинг'],
+  landmark: ['landmark', 'Достопримечательность', 'Достоприм.'],
+  restaurant: ['utensils', 'Ресторан', 'Ресторан'],
+  cafe: ['coffee', 'Кафе', 'Кафе'],
+  viewpoint: ['binoculars', 'Смотровая площадка', 'Смотровая'],
+  beach: ['tree-palm', 'Пляж', 'Пляж'],
+  museum: ['palette', 'Музей / Галерея', 'Музей'],
+  entertainment: ['ferris-wheel', 'Развлечения', 'Досуг'],
+  park: ['trees', 'Парк / Прогулка', 'Парк'],
+  photo: ['camera', 'Фотолокация', 'Фото'],
+  transport: ['train-front', 'Транспорт', 'Транспорт'],
+  wellness: ['sparkles', 'Спа / Отдых', 'Спа'],
+  hotel: ['bed-double', 'Отель', 'Отель'],
+  favorite: ['heart', 'Избранное', 'Избранное'],
+  other: ['map-pin', 'Другое', 'Другое'],
+};
+// A place without a saved category keeps its legacy heart in every view.
+const categoryOf = item => validPlaceCategory(item?.category) ? item.category : 'favorite';
+const placeIcon = item => icon(placeVisuals[categoryOf(item)][0]);
+const placeBadge = item => `<span class="icon-badge place-color-${categoryOf(item)}">${placeIcon(item)}</span>`;
+const placeLabel = item => validPlaceCategory(item?.category) ? placeVisuals[item.category][1] : 'Место';
 const routeVisual = item => foodItem(item) ? categoryVisual.Еда : (item.address || item.wishId) ? ['pin', 'mint'] : ['calendar', 'lilac'];
 function dayEntries(date) {
   const entries = trip().route.filter(item => item.date === date).map(item => ({item, type:'route', time:item.time, endTime:item.endTime, visual:routeVisual(item)}));
@@ -623,10 +701,10 @@ function timelineItem(entry) {
   const cost = booking ? (item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется') : linked.length ? 'Факт · ' + fils(linked.reduce((sum,e)=>sum+toFils(e.amount,e.rate),0)) : totalPrice(item);
   const heading = booking && item.kind === 'Отель' ? (phase === 'end' ? 'Выезд из отеля' : 'Заселение') : booking && item.kind === 'Авиабилет' ? (phase === 'end' ? 'Прилёт' : 'Вылет') : item.title;
   const secondary = booking ? (heading !== item.title ? item.title : item.address || item.kind) : (item.address || place?.title || '');
-  return `<li class="club-timeline-row tone-${tone}">
+  return `<li class="club-timeline-row ${place ? 'place-color-' + categoryOf(place) : 'tone-' + tone}">
     <div class="club-time"><span>${time ? escape(time) : '—'}</span>${endTime ? `<small>${escape(endTime)}</small>` : ''}</div>
     <div class="club-event ${item.done ? 'is-visited' : ''}">
-      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}</span>${icon('arrow')}</button>
+      <button class="club-event-main" type="button" data-action="record" ${actionData(type,item.id)}>${place ? placeBadge(place) : iconBadge(glyph,tone)}<span class="club-event-copy"><strong>${escape(heading)}</strong>${secondary ? `<small>${escape(secondary)}</small>` : ''}</span>${icon('arrow')}</button>
       ${recordPhoto(item)||(!item.photoHidden?recordPhoto(place):'')}${booking ? `<div class="club-event-tags"><span class="club-tag tone-${item.paid ? 'mint' : tone}">${icon(item.paid ? 'check' : 'calendar')}${item.paid ? 'Оплачено' : 'Бронь'}</span></div>` : `<button class="club-visit" type="button" data-action="done" ${actionData('route',item.id)} aria-pressed="${!!item.done}">${icon(item.done ? 'check' : 'clock')}${item.done ? 'Посетили' : 'Отметить посещение'}</button>`}
     </div></li>`;
 }
@@ -634,8 +712,7 @@ function timelineItem(entry) {
 function placeEntry(item) {
   const reviews = item.reviews || [null,null];
   const placed = trip().route.find(event => event.wishId === item.id);
-  const [glyph,tone] = foodItem(item) ? categoryVisual.Еда : ['pin','mint'];
-  return `<article class="club-place tone-${tone}">${recordPhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${iconBadge(glyph,tone)}<span><small>${escape(item.area || (foodItem(item)?'Еда':'Место'))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
+  return `<article class="club-place place-color-${categoryOf(item)}">${recordPhoto(item)}<button type="button" data-action="record" ${actionData('wish',item.id)} class="club-place-main">${placeBadge(item)}<span><small>${escape(item.area ? placeLabel(item) + ' · ' + item.area : placeLabel(item))}</small><strong>${escape(item.title)}</strong><small>${escape(item.address || totalPrice(item))}</small></span>${icon('arrow')}</button>
     <div class="club-place-footer"><div class="place-votes">${trip().settings.names.map((name,i)=>`<span class="person-${i}">${avatar(name,i)}<small>${escape(reviews[i]?.priority?'Обязательно':reviews[i]?.verdict || 'Без оценки')}</small></span>`).join('')}</div>${placed ? `<span class="club-tag tone-mint">${icon('calendar')}${escape(day(placed.date))}</span>` : button('В планы','plan-place','subtle',actionData('wish',item.id))}</div></article>`;
 }
 
@@ -708,13 +785,15 @@ function paintGlobalSearch(){
   const found=searchRecords(trip(),q);
   out.innerHTML=(found.length?found.map(({type,item})=>rowButton(item,type,`${iconBadge(({expenses:'wallet',transfers:'transfer',bookings:'bed',route:'calendar',wish:'pin'})[type])}<span class="record-copy"><strong>${escape(item.title)}</strong><small>${escape(labels[type])} · ${escape(item.address||item.date||'')}</small></span>${icon('arrow')}`)).join(''):'')||'<p class="empty">Ничего не найдено.</p>';
 }
+const markerCategory = item => ({ category: categoryOf(item), categoryIcon: placeIcon(item) });
+
 function allMapMarkers(t) {
   const entries=[];
   for(const type of ['bookings','wish'])for(const item of t[type]){
     if(type==='bookings'&&item.kind!=='Отель')continue;
     const point=locationOf(item);if(!point)continue;
     const food=type==='wish'&&foodItem(item);
-    const ref={key:type+':'+item.id,id:item.id,section:type,type:food?'food':type,title:item.title,date:item.date,address:item.address,point};
+    const ref={key:type+':'+item.id,id:item.id,section:type,type:food?'food':type,title:item.title,date:item.date,address:item.address,point,...(type === 'wish' ? markerCategory(item) : {})};
     const existing=entries.find(x=>Math.abs(x.point.lat-point.lat)<0.00015&&Math.abs(x.point.lng-point.lng)<0.00015&&x.title.trim().toLowerCase()===item.title.trim().toLowerCase());
     if(existing)existing.refs.push(ref);else entries.push({...ref,refs:[ref]});
   }return entries;
@@ -724,23 +803,45 @@ function countMapCollection(t){
   const unlocated=new Set([...t.wish,...t.bookings.filter(b=>b.kind==='Отель')].filter(x=>!locationOf(x)&&!names.has(x.title.trim().toLowerCase())).map(x=>x.title.trim().toLowerCase()));
   return mapped.length+unlocated.size;
 }
-function mapMarkers(){const markers=allMapMarkers(trip()).filter(m=>mapFilter==='all'||m.refs.some(r=>r.section===mapFilter||r.type===mapFilter));return mapPreview&&mapFilter==='all'?[...markers,mapPreview]:markers;}
+function mapMarkers() {
+  const markers = allMapMarkers(trip()).flatMap(marker => {
+    if (mapFilter === 'all') return [marker];
+    const ref = marker.refs.find(entry => entry.section === mapFilter || entry.type === mapFilter);
+    // Keep the shared pin key; show the matching place visual in the Places filter.
+    return ref ? [{ ...ref, key: marker.key, refs: marker.refs }] : [];
+  });
+  return mapPreview && mapFilter === 'all' ? [...markers, mapPreview] : markers;
+}
 function mapMarkerByKey(key){return mapMarkers().find(m=>m.key===key||m.refs.some(r=>r.key===key));}
+let mapPlaceCategory = '';
+function mapCollection() {
+  const savedCategory = item => validPlaceCategory(item.category) ? item.category : 'uncategorized';
+  const places = trip().wish.filter(item => !mapPlaceCategory || savedCategory(item) === mapPlaceCategory);
+  const options = [['', 'Все категории'], ...placeCategories.map(id => [id, placeVisuals[id][1]])];
+  if (mapPlaceCategory === 'uncategorized' || trip().wish.some(item => savedCategory(item) === 'uncategorized')) {
+    options.push(['uncategorized', 'Без категории']);
+  }
+  return `<div class="map-wishlist">
+    <select id="map-place-category" aria-label="Категория мест">${options.map(([id,label]) => `<option value="${id}" ${mapPlaceCategory === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    ${places.map(placeEntry).join('') || '<p class="meta">Нет мест в этой категории.</p>'}
+    ${button('Добавить место','add-menu','subtle',actionData('wish'))}</div>`;
+}
+
 function mapPage(){
   const filters=[['all','Все'],['bookings','Отель'],['wish','Места']];
   const markers=mapMarkers();const linked=new Set(allMapMarkers(trip()).flatMap(m=>m.refs.map(r=>r.key)));const missing=['bookings','wish'].flatMap(type=>trip()[type].filter(x=>(type!=='bookings'||x.kind==='Отель')&&!linked.has(type+':'+x.id)).map(item=>({type,item})));
   const legacy=trip().route.filter(x=>locationOf(x)&&!trip().wish.some(w=>w.id===x.wishId||w.title.trim().toLowerCase()===x.title.trim().toLowerCase()));
   return `<section class="map-world"><div id="trip-map" class="interactive-map"></div>${!navigator.onLine?'<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>':''}
     <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}<button type="button" class="btn subtle" data-action="map-locate" aria-label="Моё местоположение" title="Моё местоположение">${icon('pin')} Я</button></div></div><div class="map-filter-bar">${filters.map(([id,label])=>`<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
-    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list"><summary>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции${missing.length?' · без координат: '+missing.length:''}</summary>${mapFilter==='wish'?`<div class="map-wishlist">${trip().wish.map(placeEntry).join('')||'<p class="meta">Вишлист пока пуст.</p>'}${button('Добавить место','add-menu','subtle',actionData('wish'))}</div>`:markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}"><strong>${escape(m.title)}</strong><span>${escape(m.address||labels[m.section])}</span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${mapFilter!=='bookings'&&legacy.length?`<p class="meta">Места из прежних планов (не на карте):</p>${legacy.map(item=>button('Сохранить '+item.title,'route-to-place','subtle',actionData('route',item.id))).join('')}`:''}${mapFilter!=='wish'&&missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
+    <div class="map-floating-bottom"><div id="map-marker" class="map-marker-details" hidden></div><details class="map-list"><summary>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции${missing.length?' · без координат: '+missing.length:''}</summary>${mapFilter==='wish'?mapCollection():markers.map(m=>`<button type="button" class="map-place" data-action="map-pin" data-id="${escape(m.key)}">${m.section==='wish' ? placeBadge(m) : iconBadge('bed','peach')}<span><strong>${escape(m.title)}</strong><small>${escape(m.address || (m.section==='wish' ? placeLabel(trip().wish.find(item=>item.id===m.id)||m.preview) : labels[m.section]))}</small></span></button>`).join('')||'<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}${mapFilter!=='bookings'&&legacy.length?`<p class="meta">Места из прежних планов (не на карте):</p>${legacy.map(item=>button('Сохранить '+item.title,'route-to-place','subtle',actionData('route',item.id))).join('')}`:''}${mapFilter!=='wish'&&missing.length?`<p class="meta">Ещё не отмечены:</p>${missing.map(({type,item})=>button(item.title,'map-edit','subtle',actionData(type,item.id))).join('')}`:''}</details></div>
     </section>`;
 }
 function selectMapMarker(marker, move) {
   if(!marker)return;activePin=marker.key;if(move)mapView?.focus(marker.point);
   const details=document.querySelector('#map-marker');if(!details)return;details.hidden=false;
-  if(marker.preview){const p=marker.preview;details.innerHTML=`<div class="map-detail-head"><h3>${escape(p.title)}</h3>${button('×','map-dismiss','subtle')}</div>${placePhoto(p)}<p class="meta">${escape(p.address||'')}</p>${button('В вишлист','map-preview-save','primary')}${button('В планы','map-preview-plan','subtle')}${external(maps(p.location.lat+','+p.location.lng),'В навигаторе')}`;return;}
+  if(marker.preview){const p=marker.preview;details.innerHTML=`<div class="map-detail-head"><div>${placeBadge(p)}<h3>${escape(p.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${placePhoto(p)}<p class="meta">${escape(p.address||'')}</p>${button('В вишлист','map-preview-save','primary')}${button('В планы','map-preview-plan','subtle')}${external(maps(p.location.lat+','+p.location.lng),'В навигаторе')}`;return;}
   const item=trip()[marker.section].find(x=>x.id===marker.id);
-  details.innerHTML=`<div class="map-detail-head"><div>${iconBadge(marker.type==='food'?'food':marker.section==='bookings'?'bed':marker.section==='expenses'?'wallet':'pin')}<h3>${escape(marker.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${recordPhoto(item)}${marker.address?`<p class="meta">${escape(marker.address)}</p>`:''}<div class="actions">${marker.refs.map(r=>button(labels[r.section],'record','subtle',actionData(r.section,r.id))).join('')}${marker.section==='wish'?button('В планы','plan-place','subtle',actionData('wish',marker.id)):''}${external(maps(marker.point.lat+','+marker.point.lng),'Открыть в навигаторе')}</div>`;hydratePhotos(details);
+  details.innerHTML=`<div class="map-detail-head"><div>${marker.section === 'wish' ? placeBadge(item) : iconBadge('bed','peach')}<h3>${escape(marker.title)}</h3></div>${button('×','map-dismiss','subtle')}</div>${recordPhoto(item)}${marker.address?`<p class="meta">${escape(marker.address)}</p>`:''}<div class="actions">${marker.refs.map(r=>button(labels[r.section],'record','subtle',actionData(r.section,r.id))).join('')}${marker.section==='wish'?button('В планы','plan-place','subtle',actionData('wish',marker.id)):''}${external(maps(marker.point.lat+','+marker.point.lng),'Открыть в навигаторе')}</div>`;hydratePhotos(details);
 }
 function openMapSearch(){
   edit={type:'map-search'};document.querySelector('#editor-title').textContent='Найти место на карте';
@@ -761,7 +862,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.6',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.7',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -885,6 +986,15 @@ function expenseCategories(selected) {
 }
 
 function quickExpenseFields(item){return paymentFields('expenses',{...item,currency:item.currency||'AED',share:item.share??50})+expenseCategories(item.category||'Другое')+field('Что купили?','title',item.title,'text','required maxlength="250" placeholder="Например, кофе"')+editorGroup('Дата и заметка',field('Дата','date',item.date||today(),'date','required')+textarea('Заметка','note',item.note,2000));}
+function placeCategoryPicker(selected) {
+  return `<fieldset class="category-picker place-category-picker"><legend>Категория</legend><div class="category-options">
+    ${placeCategories.map(id => {
+      const [glyph, caption, short] = placeVisuals[id];
+      return `<label class="place-color-${id}"><input type="radio" name="placeCategory" value="${id}" aria-label="${caption}" ${selected === id ? 'checked' : ''}>
+        <span>${icon(glyph)}${short}</span></label>`;
+    }).join('')}</div></fieldset>`;
+}
+
 function createFields(type, item) {
   const names = trip().settings.names;
   if (type === 'settings') {
@@ -902,7 +1012,16 @@ function createFields(type, item) {
       select('Оценка', 'rating', mine.rating || 0, [[0, 'Без оценки'], ...[1, 2, 3, 4, 5].map(i => [i, `${i} из 5`])]) +
       checkbox('Обязательно посетить','priority',mine.priority)+textarea('Комментарий', 'comment', mine.comment, 1000);
   }
-  if(type==='wish'){const retained=(item.files||[]).map(f=>`<input type="hidden" name="keep-${escape(f.id)}" value="1">`).join('');return field('Название','title',item.title,'text','required maxlength="250"')+locationFields(item,type)+textarea('Заметка','note',item.note,2000)+recordPhoto(item)+retained+`<label class="field">Фото (одно)<input type="file" name="files" accept="image/*"></label>`+checkbox('Убрать существующее фото','remove-route-photo',false);} 
+  if (type === 'wish') {
+    const retained = (item.files || []).map(file =>
+      `<input type="hidden" name="keep-${escape(file.id)}" value="1">`).join('');
+    return field('Название', 'title', item.title, 'text', 'required maxlength="250"')
+      + placeCategoryPicker(item.category ?? (item.id ? undefined : 'other'))
+      + locationFields(item, type) + textarea('Заметка', 'note', item.note, 2000)
+      + recordPhoto(item) + retained
+      + '<label class="field">Фото (одно)<input type="file" name="files" accept="image/*"></label>'
+      + checkbox('Убрать существующее фото', 'remove-route-photo', false);
+  }
   if(type==='route'){const retained=(item.files||[]).map(f=>`<input type="hidden" name="keep-${escape(f.id)}" value="1">`).join('');return field('Название','title',item.title,'text','required maxlength="250"')+pair(field('День','date',item.date||today(),'date','required'),field('Время','time',item.time,'time'))+(item.wishId?`<p class="meta">${escape(trip().wish.find(w=>w.id===item.wishId)?.address||'Место из коллекции')}</p>`:'')+textarea('Заметка','note',item.note,2000)+recordPhoto(item)+retained+`<label class="field">Фото события (одно)<input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/heic,image/heif"></label>`+checkbox('Убрать существующее фото','remove-route-photo',!!item.photoHidden);}
   let html = field(type === 'wish' ? 'Название места' : 'Название', 'title', item.title, 'text', 'required maxlength="250"');
   if (type === 'expenses') html = expenseCategories(item.category || 'Другое') + html;
@@ -1029,7 +1148,7 @@ function openRecord(type, id) {
     + (isPlace?button('Найти фото','record-photo','subtle',actionData(type,id)):'')
     + (isPlace ? button(item.reviews?.[state.slot] ? 'Моё мнение' : 'Оценить', 'review', 'subtle', actionData(type, id)) : '')
     + '';
-  form.innerHTML = `${recordPhoto(item)||(!item.photoHidden?recordPhoto(linkedPlace):'')||(isBooking&&item.kind==='Отель'?'<div class="hotel-photo-placeholder">'+iconBadge('bed','peach')+'<span>Фото отеля можно добавить при редактировании</span></div>':'')}${isBooking&&item.kind==='Отель'?hotelFacts(item,amount,payment):`<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>`}
+  form.innerHTML = `${isPlace || linkedPlace ? `<p class="place-category-label">${placeBadge(linkedPlace || item)}${escape(placeLabel(linkedPlace || item))}</p>` : ''}${recordPhoto(item)||(!item.photoHidden?recordPhoto(linkedPlace):'')||(isBooking&&item.kind==='Отель'?'<div class="hotel-photo-placeholder">'+iconBadge('bed','peach')+'<span>Фото отеля можно добавить при редактировании</span></div>':'')}${isBooking&&item.kind==='Отель'?hotelFacts(item,amount,payment):`<div class="record-facts">${info.map(line => `<p>${escape(line)}</p>`).join('')}</div>`}
     ${note(item)}${fileLinks(isBooking||isRoute?(item.files||[]).filter(f=>!isImageFile(f)):item.files)}${reviews ? `<div class="reviews">${reviews}</div>` : ''}
     <div class="actions record-links">${isBooking||isPlace?mapLink(type,item):''}${extra}${isRoute?'':navLink}
     ${isPlace&&item.address ? external(maps(item.address), 'Google Maps') : ''}${isPlace?external(source, 'Цена и источник'):''}</div>
@@ -1345,6 +1464,13 @@ async function saveEditor(event) {
       if (type === 'wish' || type === 'route') Object.assign(record, fields(['source', 'checked']), { price: optional('price') });
       if (type === 'wish' || type === 'route') record.food = data.has('food');
       if (type === 'wish') Object.assign(record, {area:item.area||'',reviews:item.reviews||[null,null],price:item.price??null,food:!!item.food,source:item.source||'',checked:item.checked||''});
+      if (type === 'wish') {
+        const category = data.get('placeCategory');
+        if (validPlaceCategory(category)) {
+          record.category = category;
+          record.food = category === 'cafe' || category === 'restaurant';
+        }
+      }
       if (type === 'route') {
         Object.assign(record, {time:text('time'),endTime:item.endTime||'',travel:item.travel||'',done:!!item.done,wishId:item.wishId||'',share:item.share??50,price:item.price??null,food:!!item.food,source:item.source||'',checked:item.checked||''});
         if(record.endTime&&(!record.time||record.endTime<record.time))record.endTime='';
@@ -1426,6 +1552,7 @@ form.addEventListener('click', event => {
 form.addEventListener('input', event => { if (event.target.name === 'share') updateSplit(); if(edit?.type==='global-search'&&event.target.name==='query')paintGlobalSearch(); });
 form.addEventListener('change', event => {
   if (event.target.name === 'currency') setRate(true);
+  if (event.target.name === 'placeCategory' && edit?.type === 'wish') edit.categoryChosen = true;
   if (event.target.name === 'kind') setBookingLabels();
   if (event.target.name === 'mapUrl' || event.target.name === 'link' && edit?.type !== 'bookings') {
     const point = locationFromLink(event.target.value);
@@ -1516,6 +1643,7 @@ app.addEventListener('change', event => {
   const { id, value } = event.target;
   if (id === 'plan-day') selectedDay = value;
   else if (id === 'map-filter') { mapFilter = value; activePin = ''; }
+  else if (id === 'map-place-category') mapPlaceCategory = value === 'uncategorized' || validPlaceCategory(value) ? value : '';
   else return;
   render();
   document.getElementById(id)?.focus({ preventScroll: true });
@@ -1552,7 +1680,7 @@ async function actions(event) {
     if(action==='global-search') openGlobalSearch();
     if(action==='search-checklist'){dialog.close();location.hash='profile';setTimeout(()=>document.querySelector('#checklist-form')?.scrollIntoView({block:'center'}),80);return;}
     if(action==='map-search') openMapSearch();
-    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
+    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p,...markerCategory(p)};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
     if(action==='map-preview-plan'){const p=mapPreview?.preview;if(p){const existing=trip().wish.find(w=>w.title.toLowerCase()===p.title.toLowerCase());if(existing){openEditor('route',undefined,{...existing,id:undefined,wishId:existing.id,date:selectedDay||trip().settings.start||today()});}else{openEditor('wish',undefined,p);edit.mapPreviewSave=true;edit.planAfterSave=true;}}return;}
     if(action==='map-preview-save'){if(mapPreview?.preview){openEditor('wish',undefined,mapPreview.preview);edit.mapPreviewSave=true;}return;}
     if(action==='map-locate'){if(!navigator.geolocation)throw new Error('Геолокация недоступна');navigator.geolocation.getCurrentPosition(p=>{if(page()==='map')mapView?.focus({lat:p.coords.latitude,lng:p.coords.longitude},15);},()=>notify('Не удалось получить местоположение'),{timeout:8000,maximumAge:60000});return;}
@@ -1574,8 +1702,13 @@ async function actions(event) {
       const { type: draftType, data, targetId, patch } = edit.draft;
       openEditor(draftType, targetId, targetId?{assistantPatch:patch}:data);
     }
-    if(action==='geocode-record'){if(!edit||!['wish','bookings'].includes(edit.type))return;if(!navigator.onLine)throw Error('Для поиска координат нужен интернет. Можно выбрать точку вручную.');const draft=edit,query=[form.elements.title?.value,form.elements.address?.value].filter(Boolean).join(' ').trim();if(!query)throw Error('Укажите название или адрес');const output=form.querySelector('.geocode-results');control.disabled=true;output.textContent='Ищем координаты…';try{const result=await api('places','POST',{query,provider:'auto'});if(edit!==draft||!dialog.open)return;draft.locationCandidates=(result.results||[]).filter(p=>validLocation(p.location));output.innerHTML=draft.locationCandidates.length?draft.locationCandidates.slice(0,8).map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${button('Проверить на карте','geocode-candidate','subtle',`data-id="${i}"`)}</article>`).join(''):'<p class="meta">Координаты не найдены. Уточните адрес или выберите точку вручную.</p>';}catch(e){if(edit===draft)output.textContent=e.message||'Поиск недоступен';}return;}
-    if(action==='geocode-candidate'){const p=edit?.locationCandidates?.[Number(id)]?.location;if(!validLocation(p))return;edit.pickerStart=p;const picker=form.querySelector('.location-picker');picker.open=true;pointPicker?.setPoint(p);return;}
+    if(action==='geocode-record'){if(!edit||!['wish','bookings'].includes(edit.type))return;if(!navigator.onLine)throw Error('Для поиска координат нужен интернет. Можно выбрать точку вручную.');const draft=edit,query=[form.elements.title?.value,form.elements.address?.value].filter(Boolean).join(' ').trim();if(!query)throw Error('Укажите название или адрес');const output=form.querySelector('.geocode-results');control.disabled=true;output.textContent='Ищем координаты…';try{const result=await api('places','POST',{query,provider:'auto'});if(edit!==draft||!dialog.open)return;draft.locationCandidates=(result.results||[]).filter(p=>validLocation(p.location));output.innerHTML=draft.locationCandidates.length?draft.locationCandidates.slice(0,8).map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${validPlaceCategory(p.category) ? `<small>${escape(placeLabel(p))}</small>` : ''}${button('Проверить на карте','geocode-candidate','subtle',`data-id="${i}"`)}</article>`).join(''):'<p class="meta">Координаты не найдены. Уточните адрес или выберите точку вручную.</p>';}catch(e){if(edit===draft)output.textContent=e.message||'Поиск недоступен';}return;}
+    if(action==='geocode-candidate'){const result=edit?.locationCandidates?.[Number(id)];const p=result?.location;if(!validLocation(p))return;
+      if (edit.type === 'wish' && !edit.categoryChosen && !validPlaceCategory(edit.item.category) && validPlaceCategory(result.category)) {
+        const category = form.elements.placeCategory;
+        if (category) category.value = result.category;
+      }
+      edit.pickerStart=p;const picker=form.querySelector('.location-picker');picker.open=true;pointPicker?.setPoint(p);return;}
     if(action==='picker-cancel'){delete edit.pickerStart;form.querySelector('.location-picker').open=false;return;}
     if(action==='picker-confirm'){const p=pointPicker?.getCenter?.();if(!validLocation(p))throw Error('Карта ещё загружается');edit.point=p;edit.pointCleared=false;delete edit.pickerStart;form.querySelector('[data-point-label]').textContent=pointLabel(p);form.querySelector('.location-picker').open=false;return;}
     if (action === 'map-clear') {

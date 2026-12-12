@@ -32,7 +32,7 @@ export function locationFromLink(link) {
 }
 
 
-export function markerData(markers){return {type:'FeatureCollection',features:markers.filter(m=>validLocation(m.point)).map(m=>({type:'Feature',geometry:{type:'Point',coordinates:[m.point.lng,m.point.lat]},properties:{key:m.key,kind:m.type,title:m.title}}))};}
+export function markerData(markers){return {type:'FeatureCollection',features:markers.filter(m=>validLocation(m.point)).map(m=>({type:'Feature',geometry:{type:'Point',coordinates:[m.point.lng,m.point.lat]},properties:{key:m.key,kind:m.type,title:m.title,...(m.category ? {category:m.category} : {})}}))};}
 export function rasterStyle(){return {version:8,sources:{osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}},layers:[{id:'background',type:'background',paint:{'background-color':'#e5e9e9'}},{id:'osm',type:'raster',source:'osm',paint:{'raster-fade-duration':0}}]};}
 // Leaflet uses DOM raster tiles instead of WebGL. This avoids dependence on GPU context creation.
 let loading;
@@ -63,9 +63,9 @@ export function mountMap(root,{markers=[],selection,view,pick,onMarker,onView,on
   function focus(p,z=15){if(!validLocation(p))return;fitPending=false;currentView={center:p,zoom:z};if(map)map.setView(ll(p),z,{animate:false});}
   function fit(){if(!map){fitPending=true;return;}if(!viewport.clientWidth||!viewport.clientHeight){fitPending=true;return;}fitPending=false;const items=all();if(!items.length){focus(dubai,12);return;}if(items.length===1){focus(items[0].point,15);return;}const h=viewport.clientHeight;map.fitBounds(lib.latLngBounds(items.map(m=>ll(m.point))),{paddingTopLeft:[32,Math.min(150,h*.23)],paddingBottomRight:[52,Math.min(155,h*.23)],maxZoom:15,animate:false});}
   function paint(){if(!map||dead)return;const next=new Map(all().map(m=>[m.key,m]));for(const [key,entry] of pins){if(!next.has(key)){entry.marker.remove();pins.delete(key);}}
-    for(const [key,m] of next){let entry=pins.get(key);const icon=()=>lib.divIcon({className:'dt-map-pin leaflet-trip-pin',html:`<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="${colors[m.type]||colors.wish}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[m.type]||paths.wish}"/></svg>`,iconSize:[38,38],iconAnchor:[19,19]});
+    for(const [key,m] of next){let entry=pins.get(key);const icon=()=>lib.divIcon({className:'dt-map-pin leaflet-trip-pin'+(m.categoryIcon?' place-pin place-color-'+m.category:''),html:m.categoryIcon || `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="${colors[m.type]||colors.wish}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[m.type]||paths.wish}"/></svg>`,iconSize:[38,38],iconAnchor:[19,19]});
       if(!entry){const marker=lib.marker(ll(m.point),{icon:icon(),title:m.title,keyboard:true}).addTo(map);entry={marker,item:m};pins.set(key,entry);marker.on('click',()=>onMarker?.(pins.get(key)?.item));}
-      else{if(entry.item.point.lat!==m.point.lat||entry.item.point.lng!==m.point.lng)entry.marker.setLatLng(ll(m.point));if(entry.item.type!==m.type)entry.marker.setIcon(icon());entry.item=m;}
+      else{if(entry.item.point.lat!==m.point.lat||entry.item.point.lng!==m.point.lng)entry.marker.setLatLng(ll(m.point));if(entry.item.type!==m.type||entry.item.category!==m.category)entry.marker.setIcon(icon());entry.item=m;}
       const el=entry.marker.getElement();if(el){el.title=m.title;el.setAttribute('aria-label',m.title);}
     }
   }
