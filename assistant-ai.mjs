@@ -62,17 +62,17 @@ export async function mapActionDraft(prompt,trip){
   return {mode:'ai',reply:'Координаты найдены. Проверь черновик и сохрани запись, чтобы метка появилась на карте.',drafts:[draft]};
 }
 function placeIntent(prompt, trip) {
-  const match = /^\s*(?:добавь|запланируй|сохрани)\s+(.+?)\s*[.!?]?\s*$/iu.exec(prompt);
+  const match = /^\s*(?:добавь|добавить|запланируй|запланировать|сохрани|сохранить)\s+(.+?)\s*[.!?]?\s*$/iu.exec(prompt);
   if (!match) return null;
   let title = match[1];
   const itinerary = /\s+в\s+(?:планы|расписание|маршрут)(?:\s|$)/iu.test(title);
-  const collection = /\s+в\s+(?:места(?:\s+к посещению)?|коллекцию|вишлист)\s*$/iu.test(title);
+  const collection = /\s+в\s+(?:места(?:\s+к посещению)?|список мест|коллекцию|вишлист)\s*$/iu.test(title);
   const day = /\s+(?:на|во?)\s+(первый|второй|третий|четвёртый|четвертый|[1-9]\d*)\s+день/iu.exec(title);
   title = title.replace(/\s+в\s+(?:планы|расписание|маршрут)(?:\s.*)?$/iu,'')
-    .replace(/\s+в\s+(?:места(?:\s+к посещению)?|коллекцию|вишлист)\s*$/iu,'')
+    .replace(/\s+в\s+(?:места(?:\s+к посещению)?|список мест|коллекцию|вишлист)\s*$/iu,'')
     .replace(/\s+(?:на|во?)\s+(?:первый|второй|третий|четвёртый|четвертый|[1-9]\d*)\s+день.*$/iu,'').trim();
   const known = /^(?:dubai mall|burj khalifa|ferrari world)$/i.test(placeName(title));
-  if (!(itinerary || collection || known) || !title) return null;
+  if (!(itinerary || collection || known || day && /^\s*запланир/iu.test(prompt)) || !title) return null;
   const number = day ? ({первый:1,второй:2,третий:3,четвёртый:4,четвертый:4}[day[1].toLowerCase()] || Number(day[1])) : 0;
   if (number > 366) return { error:'Укажи день в пределах поездки.' };
   let date = '';
@@ -80,7 +80,7 @@ function placeIntent(prompt, trip) {
     date = new Date(Date.parse(trip.settings.start) + (number-1)*86400000).toISOString().slice(0,10);
     if (trip.settings.end && date > trip.settings.end) return { error:'Этот день выходит за даты поездки. Укажи нужный день.' };
   }
-  return { title, type: itinerary ? 'route' : 'wish', date };
+  return { title, type: !collection && (itinerary || day || /^\s*запланир/iu.test(prompt)) ? 'route' : 'wish', date };
 }
 function linkedDraft(place, date) {
   return { type:'route', data:{ title:place.title, address:place.address || '', location:place.location,
@@ -88,7 +88,7 @@ function linkedDraft(place, date) {
 }
 function duplicateDraft(place, intent, trip) {
   if (intent.type !== 'route') return { mode:'ai', reply:'Это место уже есть в коллекции: '+place.title+'.', existingPlaceId:place.id };
-  if (trip.route.some(event => event.wishId === place.id)) {
+  if (trip.route.some(event => event.wishId === place.id && (!intent.date || event.date === intent.date))) {
     return { mode:'ai', reply:'Это место уже есть в расписании: '+place.title+'.', existingPlaceId:place.id };
   }
   return { mode:'ai', reply:'Место уже есть в коллекции. Проверь черновик события.', drafts:[linkedDraft(place,intent.date)] };
@@ -101,12 +101,13 @@ async function resolvePlace(intent, trip) {
   if (existing.length > 1) return { mode:'places', reply:'В коллекции несколько совпадений. Выбери нужное.',
     places:existing, ...(intent.type==='route'?{planDate:intent.date}:{}) };
   const partial = {mode:'ai', reply:'Координаты подтвердить не удалось. Можно заполнить черновик вручную.',
-    drafts:[{type:intent.type,data:{title:intent.title,...(intent.date?{date:intent.date}:{})}}]};
+    drafts:[{type:'wish',data:{title:intent.title},...(intent.type==='route'?{planDate:intent.date}:{})}]};
   try {
     const {results}=await searchPlaces(query);
     const candidates=results.filter(item => realPoint(item.location));
     const exact=candidates.filter(item => placeKey(item.title)===placeKey(query));
-    const match=exact.length===1 ? exact[0] : null;
+    const match=exact.length===1 || exact.length>1 && exact.every(item=>
+      Math.hypot(item.location.lat-exact[0].location.lat,item.location.lng-exact[0].location.lng)<0.012) ? exact[0] : null;
     if (!match) return candidates.length ? {mode:'places', places:candidates,
       reply:'Выбери нужное место из результатов поиска.', ...(intent.type==='route'?{planDate:intent.date}:{})} : partial;
     const duplicate=trip.wish.find(place=>placeKey(place.title)===placeKey(match.title));
@@ -162,7 +163,9 @@ export async function makeDraft(prompt, date, trip, slot, options={}) {
   const history=Array.isArray(options.history)?options.history.slice(-4).filter(x=>['user','assistant'].includes(x?.role)&&typeof x.content==='string').map(x=>({role:x.role,content:x.content.slice(0,1000)})):[];
 
   if (!assistantConfigured()) {
-    if(trip&&/^(?:сколько|какой|какая|кто|покажи|посчитай).*(?:долг|потрат|бюджет|расход|перев)/i.test(prompt)){const f=finances(trip);const debtor=f.debt>0?1:0;return {mode:'quick',reply:`По серверным данным: потрачено ${(f.total/100).toFixed(2)} AED. `+(f.debt?`${trip.settings.names[debtor]} должна ${trip.settings.names[1-debtor]} ${(Math.abs(f.debt)/100).toFixed(2)} AED.`:'Взаиморасчёты закрыты.')};}
+    if(trip&&/^(?:сколько|какой|какая|кто|покажи|посчитай).*(?:долг|потрат|бюджет|расход|перев)/i.test(prompt)){const f=finances(trip);const debts=Object.entries(f.debts).filter(([,n])=>n).map(([code,n])=>{
+      const payer=n>0?1:0;return trip.settings.names[payer]+' → '+trip.settings.names[1-payer]+' '+(Math.abs(n)/100).toFixed(2)+' '+code;});
+      return {mode:'quick',reply:'По серверным данным: потрачено '+(f.estimated?'≈ ':'')+(f.total/100).toFixed(2)+' AED. '+(debts.join(' · ')||'Вы рассчитались.')};}
     if(/^(?:добавь|запиши|внеси).*?(?:расход|перевод|оплат|потрат)/i.test(prompt))return {mode:'quick',reply:'Для распознавания финансовой команды нужен настроенный AI. Открой «Расходы» и добавь запись вручную.'};
     return { ...localAssistant(prompt, date), mode: 'quick' };
   }
@@ -191,9 +194,28 @@ export async function makeDraft(prompt, date, trip, slot, options={}) {
     if(auto&&Array.isArray(value.drafts)){
       const checked=value.drafts.slice(0,4).map(v=>validateDraft(v,date,trip));
       const drafts=checked.filter(d=>d.type&&d.data);
-      const geographic=drafts.length===1 && !drafts[0].targetId && (
-        drafts[0].type==='wish' || (drafts[0].type==='route' && value.searchTool==='places'));
-      if (geographic) return resolvePlace({title:drafts[0].data.title,type:drafts[0].type,date:drafts[0].data.date || ''},trip);
+      const geographic = drafts.filter(d=>!d.targetId && (d.type==='wish'
+        || d.type==='route' && (value.searchTool==='places' || drafts.some(w=>w.type==='wish' && placeKey(w.data.title)===placeKey(d.data.title)))));
+      if (geographic.length && trip) {
+        const groups = new Map();
+        for (const draft of geographic) {
+          const key = placeKey(draft.data.title);
+          if (!groups.has(key)) groups.set(key,[]);
+          groups.get(key).push(draft);
+        }
+        const planned = /(?:расписани|маршрут|в планы|запланир|(?:на|в) [^,.]{1,30} день|\d{1,2}[.\/-]\d{1,2}|\d{1,2}:\d{2})/iu.test(prompt);
+        const collection = /(?:места к посещению|в коллекцию|вишлист|в список мест)/iu.test(prompt);
+        const resolved = await Promise.all([...groups.values()].map(group=>{
+          const wish=group.find(d=>d.type==='wish'), route=group.find(d=>d.type==='route');
+          const preferred = (collection ? wish : planned ? route : wish) || group[0];
+          const type = collection ? 'wish' : planned && route ? 'route' : preferred.type;
+          return resolvePlace({title:preferred.data.title,type,date:type==='route' ? route?.data.date || '' : ''},trip);
+        }));
+        const picker=resolved.find(result=>result.places?.length);
+        return {mode:picker?'places':'ai',reply:resolved.map(result=>result.reply).join('\n'),
+          drafts:[...drafts.filter(d=>!geographic.includes(d)),...resolved.flatMap(result=>result.drafts||[])],
+          ...(picker ? {places:picker.places,planDate:picker.planDate} : {})};
+      }
       for (const draft of drafts) {
         if (draft.type==='wish' && !draft.targetId) delete draft.data.address;
       }

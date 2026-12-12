@@ -32,39 +32,98 @@ export function allExpenses(trip) {
   return [...trip.expenses, ...trip.bookings.filter(item => item.paid && item.amount > 0)];
 }
 
-export function finances(trip) {
+export const minor = amount => Math.round(Number(amount) * 100);
+
+function firstShare(total, share) {
+  // Shares are entered in hundredths of one percent. The second share gets the remainder.
+  return Math.floor((total * Math.round(share * 100) + 5000) / 10000);
+}
+
+export function expenseEquivalent(item, currency, rates) {
+  return item.currency === currency ? minor(item.amount) : minor(item.amount) * item.rate / rates[currency];
+}
+
+export function finances(trip, currency = 'AED') {
   const paid = [0, 0];
   const shares = [0, 0];
   const byCategory = {};
-  for (const item of allExpenses(trip)) {
-    const total = toFils(item.amount, item.rate);
-    const first = Math.round(total * item.share / 100);
-    paid[item.payer] += total;
-    shares[0] += first;
-    shares[1] += total - first;
-    byCategory[item.category] = (byCategory[item.category] || 0) + total;
+  const estimatedCategories = {};
+  const estimatedPaid = [false,false];
+  const estimatedShares = [false,false];
+  const debts = Object.fromEntries(currencies.map(code => [code, 0]));
+  const legacyUnapplied = {};
+  const rates = trip.settings.rates;
+  const expenses = allExpenses(trip);
+  for (const item of expenses) {
+    const total = minor(item.amount);
+    const first = firstShare(total, item.share);
+    debts[item.currency] += (item.payer === 0 ? total : 0) - first;
+    const displayed = expenseEquivalent(item, currency, rates);
+    paid[item.payer] += displayed;
+    if (item.currency === currency) {
+      shares[0] += first;
+      shares[1] += total - first;
+    } else {
+      shares[0] += displayed * first / total;
+      shares[1] += displayed * (total - first) / total;
+      estimatedCategories[item.category] = true;
+      estimatedPaid[item.payer] = true;
+      estimatedShares[0] ||= first > 0;
+      estimatedShares[1] ||= total > first;
+    }
+    byCategory[item.category] = (byCategory[item.category] || 0) + displayed;
   }
-  const returned = trip.transfers.reduce((total, item) => {
-    const amount = toFils(item.amount, item.rate);
-    return total + (item.payer === 0 ? amount : -amount);
-  }, 0);
-  return { paid, shares, debt: paid[0] - shares[0] + returned, total: paid[0] + paid[1], byCategory };
+  for (const item of trip.transfers) {
+    const sign = item.payer === 0 ? 1 : -1;
+    for (const part of item.allocations || []) debts[part.currency] += sign * part.debtMinor;
+  }
+  for (const item of trip.transfers.filter(item => !item.allocations)
+    .sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
+    const sign = item.payer === 0 ? 1 : -1;
+    const amount = minor(item.amount);
+    // Older transfers never specified a target currency. Match only a same-currency debt.
+    const possible = currencies.filter(code => -sign * debts[code] > 0);
+    const applied = possible.length === 1 && possible[0] === item.currency
+      ? Math.min(amount, Math.max(0, -sign * debts[item.currency])) : 0;
+    debts[item.currency] += sign * applied;
+    if (applied < amount) legacyUnapplied[item.id] = amount - applied;
+  }
+  return { paid, shares, debts, total: paid[0] + paid[1], byCategory, legacyUnapplied,
+    estimatedCategories, estimatedPaid, estimatedShares,
+    estimated: expenses.some(item => item.currency !== currency) };
 }
 
-export function forecast(trip) {
+export function forecast(trip, currency = 'AED') {
   const recorded = new Set(trip.expenses.map(item => item.routeId).filter(Boolean));
   const route = trip.route.filter(item => !recorded.has(item.id));
   const bookings = trip.bookings.filter(item => !item.paid);
   const pending = [0, 0];
-  const add = (total, share) => {
-    const first = Math.round(total * share / 100);
-    pending[0] += first;
-    pending[1] += total - first;
+  const add = (item, share) => {
+    const total = minor(item.amount);
+    if (!total) return;
+    const first = firstShare(total, share);
+    const displayed = expenseEquivalent(item, currency, trip.settings.rates);
+    pending[0] += displayed * first / total;
+    pending[1] += displayed * (total - first) / total;
   };
-  for (const item of route) if (item.price != null) add(toFils(item.price, 1), item.share ?? 50);
-  for (const item of bookings) if (item.amount > 0) add(toFils(item.amount, item.rate), item.share);
-  return { pending, unknown: route.filter(item => item.price == null).length
-    + bookings.filter(item => item.amount === 0 && !item.free).length };
+  for (const item of route) if (item.price != null) add({amount:item.price, currency:'AED', rate:1}, item.share ?? 50);
+  for (const item of bookings) if (item.amount > 0) add(item, item.share);
+  return { pending, estimated: route.some(item => item.price > 0 && currency !== 'AED')
+    || bookings.some(item => item.amount > 0 && item.currency !== currency),
+    unknown: route.filter(item => item.price == null).length
+      + bookings.filter(item => item.amount === 0 && !item.free).length };
+}
+
+// Calculate one rounded minor-unit conversion with the exact decimal string of the agreed rate.
+export function settlementMinor(amount, rate, reverse = false) {
+  const [decimal, exponent = '0'] = String(rate).toLowerCase().split('e');
+  const [whole, fraction = ''] = decimal.split('.');
+  let numerator = BigInt(whole + fraction);
+  const places = fraction.length - Number(exponent);
+  const denominator = 10n ** BigInt(Math.max(0, places));
+  if (places < 0) numerator *= 10n ** BigInt(-places);
+  const [factor, divisor] = reverse ? [denominator, numerator] : [numerator, denominator];
+  return Number((BigInt(amount) * factor * 2n + divisor) / (divisor * 2n));
 }
 
 const str = (v, max = 250) => typeof v === 'string' && v.length <= max;
@@ -84,8 +143,19 @@ const url = v => {
 const id = v => typeof v === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(v);
 const person = v => v === 0 || v === 1;
 const money = v => number(v.amount, 0.01, 1_000_000) && currencies.includes(v.currency)
-  && (v.currency === 'AED' ? v.rate === 1 : number(v.rate, 0.000001, 1000))
-  && toFils(v.amount, v.rate) > 0;
+  && (v.currency === 'AED' ? v.rate === 1 : number(v.rate, 0.000001, 1000));
+const allocations = v => v.allocations === undefined || Array.isArray(v.allocations)
+  && v.allocations.length > 0 && v.allocations.length <= currencies.length
+  && new Set(v.allocations.map(part => part?.currency)).size === v.allocations.length
+  && v.allocations.every(part => part && currencies.includes(part.currency)
+    && Number.isSafeInteger(part.debtMinor) && number(part.debtMinor, 1, 200_000_000_000)
+    && Number.isSafeInteger(part.paidMinor) && number(part.paidMinor, 1, 100_000_000)
+    && number(part.rate, 1e-9, 1e9) && typeof part.full === 'boolean'
+    && (part.currency === v.currency
+      ? part.rate === 1 && part.debtMinor === part.paidMinor
+      : part.full ? settlementMinor(part.debtMinor, part.rate) === part.paidMinor
+        : settlementMinor(part.paidMinor, part.rate, true) === part.debtMinor))
+  && v.allocations.reduce((sum, part) => sum + part.paidMinor, 0) === minor(v.amount);
 const split = v => person(v.payer) && number(v.share, 0, 100) && categories.includes(v.category);
 const files = v => Array.isArray(v) && v.length <= 6 && v.every(f => f && id(f.id) && str(f.name));
 const location = point => point === undefined || point && number(point.lat, -85.051128, 85.051128) && number(point.lng, -180, 180);
@@ -97,7 +167,7 @@ const reviews = v => v === undefined || (Array.isArray(v) && v.length === 2 && v
 )));
 export function validPlacePhoto(p) {
   if(!p||typeof p!=='object'||!str(p.url,1200)||!str(p.source,1200)||!str(p.artist,250)||!p.artist||!str(p.license,100)||!str(p.licenseUrl,1200))return false;
-  try {const u=new URL(p.url),source=new URL(p.source);return u.protocol==='https:'&&u.hostname==='upload.wikimedia.org'&&source.protocol==='https:'&&source.hostname==='commons.wikimedia.org'&&/^(?:CC BY(?:-SA)? [1-4]\.[0-9]|CC0|Public domain)/i.test(p.license)&&(!p.licenseUrl? /^Public domain/i.test(p.license):new URL(p.licenseUrl).protocol==='https:');}catch{return false;}
+  try {const u=new URL(p.url),source=new URL(p.source);return ['https://upload.wikimedia.org','https://thumb.wikimedia.org'].includes(u.origin)&&!u.username&&!u.password&&u.pathname.startsWith('/wikipedia/commons/')&&(p.stored===undefined||typeof p.stored==='boolean')&&source.protocol==='https:'&&source.hostname==='commons.wikimedia.org'&&/^(?:CC BY(?:-SA)? [1-4]\.[0-9]|CC0|Public domain)/i.test(p.license)&&(!p.licenseUrl? /^Public domain/i.test(p.license):new URL(p.licenseUrl).protocol==='https:');}catch{return false;}
 }
 const record = v => v && id(v.id) && str(v.title) && !!v.title.trim() && date(v.date) && location(v.location)
   && str(v.note, 2000) && files(v.files) && (v.photo===undefined||validPlacePhoto(v.photo));
@@ -130,7 +200,7 @@ export function validTrip(trip) {
     && (s.checklist===undefined||s.checklist&&typeof s.checklist==='object'&&!Array.isArray(s.checklist)&&Object.keys(s.checklist).length<=200&&Object.entries(s.checklist).every(([k,v])=>id(k)&&(v===null||v&&str(v.title,150)&&!!v.title.trim()&&typeof v.done==='boolean')))
     && s.rates?.AED === 1 && ['RUB', 'USD'].every(c => s.rates[c] === 0 || number(s.rates[c], 0.000001, 1000))
     && rows(trip.expenses, v => !!v.date && money(v) && split(v) && (!v.routeId || id(v.routeId)))
-    && rows(trip.transfers, v => !!v.date && money(v) && person(v.payer))
+    && rows(trip.transfers, v => !!v.date && money(v) && person(v.payer) && allocations(v))
     && rows(trip.route, v => !!v.date && time(v.time) && str(v.address) && url(v.link)
       && (v.endTime === undefined || time(v.endTime) && (!v.endTime || !!v.time && v.endTime >= v.time))
       && estimate(v.price) && (v.share === undefined || number(v.share, 0, 100))

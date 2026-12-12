@@ -1,4 +1,4 @@
-import { placeName, placeKey } from './public/model.mjs';
+import { placeName, placeKey, validPlacePhoto, validPlaceCategory } from './public/model.mjs';
 
 const fail = (status, message) => Object.assign(new Error(message), {status});
 const clean = (x,n=250) => typeof x === 'string' ? x.slice(0,n) : '';
@@ -12,15 +12,22 @@ async function request(url, options={}) {
 const wikiHeaders={'User-Agent':'DubaiTogether/7.8 (personal travel planner; https://github.com/heylittleworld/dubai-together)'};
 const wikiQuery=(host,params)=>{const u=new URL('https://'+host+'/w/api.php');for(const [k,v] of Object.entries(params))u.searchParams.set(k,v);return u;};
 const plain=x=>clean(String(x||'').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'"'),250);
+const rasterTypes = new Set(['image/jpeg','image/png','image/webp']);
 async function commonsPhotos(pages){
-  const names=[...new Set(pages.map(p=>p.pageimage).filter(x=>typeof x==='string'&&x.length<240))];
+  const names=[...new Set(pages.map(p=>p.pageimage).filter(x=>typeof x==='string'&&x.length<240
+    && /\.(?:jpe?g|png|webp)$/i.test(x) && !/\b(?:logo|flag|diagram)\b/i.test(x.replace(/_/g,' '))))];
   if(!names.length)return new Map();
   try{
-    const data=await request(wikiQuery('commons.wikimedia.org',{action:'query',titles:names.map(n=>'File:'+n).join('|'),prop:'imageinfo',iiprop:'url|extmetadata|mime',iiurlwidth:'640',format:'json',formatversion:'2'}),{headers:wikiHeaders});
+    const data=await request(wikiQuery('commons.wikimedia.org',{action:'query',titles:names.map(n=>'File:'+n).join('|'),prop:'imageinfo',iiprop:'url|size|extmetadata|mime',iiurlwidth:'640',format:'json',formatversion:'2'}),{headers:wikiHeaders});
     return new Map((data.query?.pages||[]).flatMap(p=>{
       const info=p.imageinfo?.[0],m=info?.extmetadata||{},license=plain(m.LicenseShortName?.value),artist=plain(m.Artist?.value),url=safeUrl(info?.thumburl),source=safeUrl(info?.descriptionurl),licenseUrl=safeUrl(m.LicenseUrl?.value);
-      if(!url||!source||new URL(url).hostname!=='upload.wikimedia.org'||new URL(source).hostname!=='commons.wikimedia.org'||!(/^(?:CC BY(?:-SA)? [1-4]\.[0-9]|CC0|Public domain)/i.test(license))||!artist||(!licenseUrl&&!/^Public domain/i.test(license)))return [];
-      return [[p.title.replace(/^File:/,'').replace(/_/g,' '),{url,source,artist,license,licenseUrl}]];
+      const photo={url,source,artist,license,licenseUrl};
+      if (!validPlacePhoto(photo) || (info.mime && !rasterTypes.has(info.mime))) return [];
+      if (Number(info.size)>0 && Number(info.size)<=2*1024*1024) {
+        const original={...photo,url:safeUrl(info.url)};
+        if (validPlacePhoto(original)) photo.originalUrl=original.url;
+      }
+      return [[p.title.replace(/^File:/,'').replace(/_/g,' '),photo]];
     }));
   }catch{return new Map();}
 }
@@ -64,6 +71,7 @@ const referenceProvider = 'Wikipedia / Wikimedia Commons';
 const wikiCategories = [
   ['shopping', /shopping (?:mall|cent(?:er|re))|торговый центр/i],
   ['entertainment', /theme park|amusement park|парк аттракционов/i],
+  ['restaurant', /\brestaurant\b|ресторан/i], ['cafe', /\bcaf[eé]\b|кафе/i],
   ['landmark', /skyscraper|tower|monument|небоскрёб|небоскреб|башня/i],
   ['museum', /museum|gallery|музей|галерея/i],
   ['beach', /beach|пляж/i], ['hotel', /hotel|отель/i], ['park', /public park|городской парк/i],
@@ -74,7 +82,7 @@ async function referencePlaces(query, photoOnly) {
   const normalized = placeName(query);
   const language = /[а-яё]/i.test(normalized) ? 'ru' : 'en';
   const params = { action:'query', generator:'search', gsrsearch: normalized, gsrnamespace:'0', gsrlimit:'6',
-    prop:'coordinates|info|description|pageimages', piprop:'name', pilicense:'free', inprop:'url', format:'json', formatversion:'2' };
+    prop:'coordinates|info|description|pageimages|pageprops', ppprop:'wikibase_item', piprop:'name', pilicense:'free', inprop:'url', format:'json', formatversion:'2' };
   const host = language + '.wikipedia.org';
   const data = await request(wikiQuery(host,params), { headers:wikiHeaders });
   const pages = (data.query?.pages || []).filter(page => photoOnly || inEmirates({lat:page.coordinates?.[0]?.lat,lng:page.coordinates?.[0]?.lon}));
@@ -85,6 +93,7 @@ async function referencePlaces(query, photoOnly) {
       const photo = photos.get(String(p.pageimage || '').replace(/_/g,' '));
       return { title:clean(p.title), address:'', link:safeUrl(p.fullurl), source:safeUrl(p.fullurl), note:clean(p.description,1000),
         ...(category ? {category} : {}), ...(photo ? {photo} : {}),
+        ...(p.pageprops?.wikibase_item ? {entity:p.pageprops.wikibase_item} : {}),
         ...(p.coordinates?.[0] ? {location:{lat:p.coordinates[0].lat,lng:p.coordinates[0].lon}} : {}) };
     }).filter(p => p.title && p.link && (!photoOnly || p.photo)) };
 }
@@ -127,14 +136,47 @@ export async function searchPlaces(query, provider='auto') {
   }
 }
 
+async function entityPhotos(entity) {
+  if (!/^Q\d+$/.test(entity || '')) return [];
+  const data = await request(wikiQuery('www.wikidata.org',{
+    action:'wbgetclaims',entity,property:'P18',format:'json',
+  }),{headers:wikiHeaders});
+  const files=(data.claims?.P18||[]).filter(claim=>claim.rank!=='deprecated')
+    .map(claim=>({pageimage:claim.mainsnak?.datavalue?.value})).slice(0,4);
+  return [...(await commonsPhotos(files)).values()];
+}
+
+async function verifiedPhoto(photos) {
+  for (const candidate of photos.filter(validPlacePhoto)) {
+    const {originalUrl,...photo}=candidate;
+    for (const url of new Set([photo.url,originalUrl].filter(Boolean))) {
+      try {
+        const response=await fetch(url,{headers:wikiHeaders,method:'HEAD',redirect:'error',signal:AbortSignal.timeout(3500)});
+        if(response.ok && rasterTypes.has(response.headers.get('content-type')?.split(';')[0])
+          && Number(response.headers.get('content-length'))<=2*1024*1024) return {...photo,url};
+      } catch { /* the next verified Commons candidate may still be available */ }
+    }
+  }
+}
+
 export async function placeWithPhoto(place) {
-  if (place.photo) return place;
+  const {entity, photo:initial, ...result}=place;
+  let same;
   try {
-    const {results} = await cachedReference(place.title, false);
-    const same = results.find(item => placeKey(item.title) === placeKey(place.title) && item.photo
-      && Math.hypot(item.location.lat-place.location.lat,item.location.lng-place.location.lng) < 0.012);
-    return same ? { ...place, photo:same.photo, category:place.category || same.category } : place;
-  } catch { return place; }
+    const {results}=await cachedReference(place.title,false);
+    same=results.find(item=>placeKey(item.title)===placeKey(place.title) && item.location && place.location
+      && Math.hypot(item.location.lat-place.location.lat,item.location.lng-place.location.lng)<0.012);
+  } catch { /* keep geocoder data when Wikipedia is unavailable */ }
+  const inferred = new Map([
+    ['Ferrari World','entertainment'],['Dubai Mall','shopping'],['Burj Khalifa','landmark'],
+  ]).get(placeName(place.title));
+  result.title = same?.title || placeName(place.title);
+  result.note = same?.note || place.note || '';
+  result.category = inferred || (validPlaceCategory(place.category) && place.category!=='other' ? place.category : same?.category)
+    || wikiCategories.find(([,match])=>match.test(result.title))?.[0] || 'other';
+  const photo=await verifiedPhoto([initial,same?.photo])
+    || await verifiedPhoto(await entityPhotos(same?.entity || entity).catch(()=>[]));
+  return photo ? {...result,photo} : result;
 }
 
 export async function nearbyRestaurants(point) {

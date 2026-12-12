@@ -1,4 +1,4 @@
-import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, forecast, toFils, validTrip, validPlacePhoto } from './model.js';
+import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, forecast, expenseEquivalent, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.js';
 import { bookingDraft, isFood, planDraft } from './import.js';
 import { cloudFunctionUrl } from './config.js';
 import { locationFromLink, mountMap, validLocation } from './map.js';
@@ -220,12 +220,13 @@ const day = value => value ? displayDate.format(new Date(value + 'T00:00:00Z')) 
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Dubai' }).format(new Date());
 const trip = () => state.trip;
 const pages = new Set([...tabs.map(([id]) => id), 'profile', 'map', 'bookings']);
-const page = () => pages.has(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+const page = () => { const name = location.hash.slice(1).split('/')[0]; return pages.has(name) ? name : 'home'; };
 const button = (label, action, style = '', data = '') => `<button type="button" class="btn ${style}" data-action="${action}" ${data}>${escape(label)}</button>`;
 const actionData = (type, id = '') => `data-type="${type}" data-id="${id}"`;
 const safeHttp = value => { try { return ['http:', 'https:'].includes(new URL(value).protocol) ? value : ''; } catch { return ''; } };
 const external = (url, label) => safeHttp(url) ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
-const placePhoto = item => validPlacePhoto(item?.photo) ? `<figure class="place-photo"><img src="${escape(item.photo.url)}" alt="${escape(item.title||'Место')}" loading="lazy" referrerpolicy="no-referrer" ><figcaption>${escape(item.photo.artist)} · ${external(item.photo.licenseUrl,item.photo.license)||escape(item.photo.license)} · ${external(item.photo.source,'Wikimedia Commons')}</figcaption></figure>` : '';
+const placePhoto = item => validPlacePhoto(item?.photo) ? `<figure class="place-photo"><img src="${escape(item.photo.url)}" alt="${escape(item.title||'Место')}" loading="lazy" referrerpolicy="no-referrer">${photoCredit(item.photo)}</figure>` : '';
+const photoCredit = photo => `<figcaption>${escape(photo.artist)} · ${external(photo.licenseUrl,photo.license)||escape(photo.license)} · ${external(photo.source,'Wikimedia Commons')}</figcaption>`;
 const isImageFile=f=>/\.(?:jpe?g|png|webp|heic|heif)$/i.test(f?.name||'');
 function recordPhoto(item) {
   const files = (item?.files || []).filter(isImageFile).reverse();
@@ -234,6 +235,7 @@ function recordPhoto(item) {
     <img data-photo-ids="${escape(JSON.stringify(files.map(file => file.id)))}" alt="${escape(item.title || 'Фото')}" hidden>
     <div class="photo-fallback"><span class="meta" role="status">Загружаем фото…</span>
       <button type="button" class="btn subtle" data-action="photo-retry" hidden>Повторить загрузку</button></div>
+    ${item.photo?.stored && validPlacePhoto(item.photo) ? photoCredit(item.photo) : ''}
     ${validPlacePhoto(item.photo) ? `<div class="photo-source-fallback" hidden>${placePhoto(item)}</div>` : ''}
   </figure>`;
 }
@@ -265,6 +267,36 @@ async function normalizePhotoBlob(blob) {
     }
   }
   throw Error('Файл не является читаемым фото');
+}
+
+async function downloadPlacePhoto(photo) {
+  const maxBytes = maxAttachmentMb*1024*1024;
+  const response = await fetch(photo.url, {credentials:'omit', redirect:'error',
+    referrerPolicy:'no-referrer',signal:AbortSignal.timeout(7000)});
+  const type = response.headers.get('content-type')?.split(';')[0];
+  const extensions = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+  if (!response.ok || !extensions[type] || !response.body || Number(response.headers.get('content-length'))>maxBytes) return null;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size>maxBytes) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  const blob = await normalizePhotoBlob(new Blob(chunks,{type}));
+  if (blob.type!==type) return null;
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+  } finally { URL.revokeObjectURL(url); }
+  return new File([blob],'Wikimedia Commons.'+extensions[type],{type});
 }
 
 let photoUrls = new Map();
@@ -571,6 +603,22 @@ async function flushUploads(key){
     });
   }
 }
+let photoCacheTask;
+function cacheSyncedPlacePhotos() {
+  if (photoCacheTask || !offlineDoc || !navigator.onLine) return;
+  const key = offlineKey;
+  const cached = new Set((offlineDoc.fileCache||[]).map(file=>file.id));
+  const ids = offlineDoc.local.wish.slice(-16).reverse().filter(place=>place.photo?.stored)
+    .flatMap(place=>(place.files||[]).filter(isImageFile).slice(-1).map(file=>file.id))
+    .filter(id=>!cached.has(id));
+  photoCacheTask = (async()=>{
+    for (const id of ids) {
+      if (key!==offlineKey || !navigator.onLine) break;
+      await photoUrl(id).catch(()=>{});
+    }
+  })().finally(()=>{photoCacheTask=undefined;});
+}
+
 function syncOffline() {
   if(syncTask) return syncTask;
   if(!offlineKey || !offlineDoc || !navigator.onLine || !state?.trip) return Promise.resolve();
@@ -609,7 +657,7 @@ function syncOffline() {
           showLocal(); offlineError='';
           if(changed&&!dialog.open&&!document.hidden&&!app.querySelector('#place-results:not(:empty)')&&!app.contains(document.activeElement)) render();
         });
-        if(!pendingOffline()) return;
+        if(!pendingOffline()) { cacheSyncedPlacePhotos(); return; }
       }
       if(pendingOffline()) offlineError='Изменения ожидают синхронизации';
     } catch(error) {
@@ -626,10 +674,31 @@ function notify(text) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 4600);
 }
 
-function debtText(debt) {
-  const names = trip().settings.names;
-  if (!debt) return 'Расчёт закрыт';
-  return `К переводу · ${names[debt > 0 ? 1 : 0]} → ${names[debt > 0 ? 0 : 1]}`;
+const displayMinor = (value, currency = displayCurrency()) => money(Math.round(value) / 100, currency);
+const displayedTotal = (value, estimated) => (estimated ? '≈ ' : '') + displayMinor(value);
+const debtRows = finance => currencies.filter(code => finance.debts[code]).map(currency => ({
+  currency, amount: Math.abs(finance.debts[currency]), payer: finance.debts[currency] > 0 ? 1 : 0,
+}));
+const direction = payer => trip().settings.names[payer] + ' → ' + trip().settings.names[1-payer];
+function debtEquivalent(rows) {
+  const active = displayCurrency(), rates = trip().settings.rates;
+  if (!rows.length || rows.some(row => !rates[row.currency])) return '';
+  const total = rows.reduce((sum, row) => sum + (row.payer === rows[0].payer ? 1 : -1)
+    * row.amount * rates[row.currency] / rates[active], 0);
+  return displayedTotal(Math.abs(total), true);
+}
+
+function settlementCard(finance) {
+  const rows = debtRows(finance);
+  const mixed = new Set(rows.map(row => row.payer)).size > 1;
+  return `<section id="settlement" class="panel settlement"><div class="settlement-head">
+    ${iconBadge('transfer', 'yellow')}<h2>Взаиморасчёты</h2>
+    ${button('Записать перевод', 'edit', 'primary', actionData('transfers'))}</div>
+    ${rows.length ? `<ul class="settlement-balances">${rows.map(({currency, amount, payer}) => `
+      <li><span class="settlement-direction">${avatar(trip().settings.names[payer],payer)}<span>${escape(direction(payer))}</span>${avatar(trip().settings.names[1-payer],1-payer)}</span>
+      <strong>${displayMinor(amount,currency)}</strong></li>`).join('')}</ul>` : '<p>Вы рассчитались</p>'}
+    ${rows.length>1 && debtEquivalent(rows) ? `<p class="meta">${mixed?'Справочная разница':'Справочный эквивалент'} · ${debtEquivalent(rows)}</p>` : ''}
+    ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers', finance.legacyUnapplied[item.id])).join('')}</details>` : ''}</section>`;
 }
 
 function header(title, actions = '') {
@@ -681,7 +750,7 @@ function paidBreakdown(finance) {
       ? `<span class="person-${i}" data-paid="${paid}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
     <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
       ${avatar(name,i)}
-      <span><span class="person-name">${escape(name)}</span><strong>${fils(finance.paid[i])}</strong><small class="person-percent">${percentages[i]}% от оплат</small>
+      <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(finance.paid[i],finance.estimatedPaid[i])}</strong><small class="person-percent">${percentages[i]}% от оплат</small>
       ${finance.total ? `<span class="sr-only"> · ${percentages[i]}% от всех оплат</span>` : ''}</span></div>`).join('')}</div>
   </div>`;
 }
@@ -700,33 +769,33 @@ function tripDates() {
 }
 
 function budget(finance) {
-  const planned = forecast(trip());
+  const planned = forecast(trip(), displayCurrency());
   const settings = trip().settings;
-  const limit = toFils(settings.budget, 1);
+  const limit = toFils(settings.budget, 1) / trip().settings.rates[displayCurrency()];
   const pending = planned.pending[0] + planned.pending[1];
   const projected = finance.total + pending;
   const rest = limit - projected;
   const progress = limit ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
   return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
-      <div><span class="meta">Фактические расходы</span><strong>${fils(finance.total)}</strong></div>
+      <div><span class="meta">Фактические расходы</span><strong>${displayedTotal(finance.total,finance.estimated)}</strong></div>
     </div>
     ${paidBreakdown(finance)}
     <div class="budget-projections">
-      <div><span class="meta">Ещё запланировано</span><strong>${fils(pending)}</strong></div>
-      <div><span class="meta">Прогноз на поездку</span><strong>${fils(projected)}</strong></div>
+      <div><span class="meta">Ещё запланировано</span><strong>${displayedTotal(pending,planned.estimated)}</strong></div>
+      <div><span class="meta">Прогноз на поездку</span><strong>${displayedTotal(projected,finance.estimated || planned.estimated)}</strong></div>
     </div>
     ${progress}
-    ${limit ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + fils(-rest) : 'До общего лимита осталось ' + fils(rest)}</p>` : ''}
+    ${limit ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + displayMinor(-rest) : 'До общего лимита осталось ' + displayMinor(rest)}</p>` : ''}
     `, '', 'budget-panel');
 }
 
 function personalBudget(finance) {
-  const settings=trip().settings, planned=forecast(trip());
+  const settings=trip().settings, planned=forecast(trip(), displayCurrency());
   return panel(iconBadge('wallet')+'Лимиты и доли', `<div class="grid personal-cards">
       ${settings.budget ? `<div class="total-limit"><span class="meta">Общий лимит</span><strong>${fils(toFils(settings.budget,1))}</strong></div>` : ''}
       ${settings.names.map((name,i)=>{
-        const cap=toFils(settings.personal?.[i]||0,1), remaining=cap-finance.shares[i]-planned.pending[i];
-        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${fils(finance.shares[i])}</strong></p>${cap?`<p>Личный лимит · <strong>${fils(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно по прогнозу'} · <strong>${fils(Math.abs(remaining))}</strong></p>`:''}</div>`;
+        const cap=toFils(settings.personal?.[i]||0,1) / trip().settings.rates[displayCurrency()], remaining=cap-finance.shares[i]-planned.pending[i];
+        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${displayedTotal(finance.shares[i],finance.estimatedShares[i])}</strong></p>${cap?`<p>Личный лимит · <strong>${displayMinor(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно по прогнозу'} · <strong>${displayMinor(Math.abs(remaining))}</strong></p>`:''}</div>`;
       }).join('')}
     </div>${planned.unknown ? `<p class="meta finance-unknown">Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}`,button('Настроить','limits-settings','subtle'),'finance-limits');
 }
@@ -780,6 +849,8 @@ function tripWidgets(settings, until, duration, currentDate) {
 }
 
 function home(finance) {
+  const debts = debtRows(finance);
+  const mixed = new Set(debts.map(row => row.payer)).size > 1;
   const settings = trip().settings;
   const currentDate = today();
   const next = sorted(trip().route).filter(item => !item.done && item.date >= currentDate).slice(0, 3);
@@ -801,8 +872,10 @@ function home(finance) {
       ${budget(finance)}
       ${panel(iconBadge('transfer','yellow')+'Конвертер',converterPanel(),'','home-converter')}
 
-      <a class="balance-card" href="#expenses">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong><small>${escape(debtText(finance.debt))}</small></span>
-        <b>${fils(Math.abs(finance.debt))}</b>${icon('arrow')}</a>
+      <a class="balance-card" href="#expenses/settlement">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong>
+        <small>${escape(!debts.length?'Вы рассчитались':mixed?'Взаимные задолженности':direction(debts[0].payer))}</small></span>
+        ${debts.length&&!mixed ? `<b>${debts.length===1 ? displayMinor(debts[0].amount,debts[0].currency) : debtEquivalent(debts)||'Подробности'}</b>` : ''}
+        ${icon('arrow')}</a>
       ${panel(iconBadge('calendar') + 'Ближайшие планы', next.length ? next.map(item => rowButton(item, 'route',
         `${iconBadge('calendar')}<span class="record-copy"><strong>${escape(item.title)}</strong><span>${day(item.date)}${item.time ? ' · ' + escape(item.time) : ''}</span></span>`)).join('')
         : '<p class="empty">Предстоящих событий пока нет.</p>', '<a href="#route">Все планы</a>')}
@@ -810,11 +883,11 @@ function home(finance) {
 }
 
 const shortLedgerDate = new Intl.DateTimeFormat('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
-function expenseEntry(item, type) {
+function expenseEntry(item, type, unapplied = 0) {
   const transfer = type === 'transfers';
   const booking = type === 'bookings';
   const names = trip().settings.names;
-  const converted = item.currency === displayCurrency() ? '' : '≈ ' + fils(toFils(item.amount, item.rate));
+  const converted = transfer || item.currency === displayCurrency() ? '' : displayedTotal(expenseEquivalent(item, displayCurrency(), trip().settings.rates), true);
   const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
     : `${names[item.payer]} · ${item.category}`;
   const entryDate = booking ? item.paidDate : item.date;
@@ -827,6 +900,8 @@ function expenseEntry(item, type) {
       </span><span class="record-value"><strong>${money(item.amount, item.currency)}</strong>
         ${converted ? `<small>${converted}</small>` : ''}</span>
     </button>
+    ${transfer && item.allocations ? `<p class="meta settlement-history-line">Погашено: ${item.allocations.map(part=>displayMinor(part.debtMinor,part.currency)).join(' · ')}</p>` : ''}
+    ${unapplied ? `<p class="meta settlement-history-line">Без указанной валюты долга · ${displayMinor(unapplied,item.currency)}</p>` : ''}
     ${note(item)}${fileLinks(item.files)}
     </article>`;
 }
@@ -841,11 +916,11 @@ function expenses(finance) {
   const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
   const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
-  const limit = toFils(trip().settings.budget, 1);
+  const limit = toFils(trip().settings.budget, 1) / trip().settings.rates[displayCurrency()];
   const categoriesList = panel(iconBadge('pie','mint') + 'Расходы по категориям', Object.keys(finance.byCategory).length
     ? Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="category-row tone-${(categoryVisual[category] || categoryVisual.Другое)[1]}">
       ${iconBadge(...(categoryVisual[category] || categoryVisual.Другое))}<div><strong>${escape(category)}</strong>
-      <progress value="${amount}" max="${finance.total}" aria-label="${escape(category)}"></progress></div><b>${fils(amount)}</b></div>`).join('')
+      <progress value="${amount}" max="${finance.total}" aria-label="${escape(category)}"></progress></div><b>${displayedTotal(amount,finance.estimatedCategories[category])}</b></div>`).join('')
     : '<p class="empty">Категории появятся после первой оплаты.</p>');
   const potentialDuplicates = history.filter((item,i)=>history.some((other,j)=>j<i&&other.id!==item.id&&other.date===item.date&&other.currency===item.currency&&Math.round(other.amount*100)===Math.round(item.amount*100)));
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
@@ -854,12 +929,10 @@ function expenses(finance) {
   return header('Расходы') + `<div class="sections expense-stack">
       ${currencyPanel()}
       ${duplicateNotice}
-        <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${fils(finance.total)}</strong></div>
+        <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${displayedTotal(finance.total,finance.estimated)}</strong></div>
           ${limit ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
           ${paidBreakdown(finance)}</section>
-        <section class="panel settlement"><div class="settlement-head">${iconBadge('transfer', 'yellow')}<div><h2>Взаиморасчёты</h2><p>${escape(debtText(finance.debt))}</p><strong>${fils(Math.abs(finance.debt))}</strong></div>
-          ${button('Записать перевод', 'edit', 'primary', actionData('transfers'))}</div>
-          ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers')).join('')}</details>` : ''}</section>
+        ${settlementCard(finance)}
         ${categoriesList}
         ${fullHistory}
         ${personalBudget(finance)}
@@ -919,7 +992,7 @@ function timelineItem(entry) {
   const booking = type === 'bookings';
   const place = !booking && trip().wish.find(place => place.id === item.wishId);
   const linked = !booking ? trip().expenses.filter(expense => expense.routeId === item.id) : [];
-  const cost = booking ? (item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется') : linked.length ? 'Факт · ' + fils(linked.reduce((sum,e)=>sum+toFils(e.amount,e.rate),0)) : totalPrice(item);
+  const cost = booking ? (item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется') : linked.length ? 'Факт · ' + displayedTotal(linked.reduce((sum,e)=>sum+expenseEquivalent(e,displayCurrency(),trip().settings.rates),0),linked.some(e=>e.currency!==displayCurrency())) : totalPrice(item);
   const heading = booking && item.kind === 'Отель' ? (phase === 'end' ? 'Выезд из отеля' : 'Заселение') : booking && item.kind === 'Авиабилет' ? (phase === 'end' ? 'Прилёт' : 'Вылет') : item.title;
   const secondary = booking ? (heading !== item.title ? item.title : item.address || item.kind) : (item.address || place?.title || '');
   return `<li class="club-timeline-row ${place ? 'place-color-' + categoryOf(place) : 'tone-' + tone}">
@@ -1215,7 +1288,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.8',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.8 · сборка 26',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -1238,7 +1311,7 @@ function render() {
   if (!state?.trip) { delete app.dataset.section; return renderAuth(); }
   const currentPage = page();
   app.dataset.section = currentPage;
-  const finance = finances(trip());
+  const finance = finances(trip(), displayCurrency());
   const activeTab = currentPage;
   nav.innerHTML = `<div class="dock-row"><div class="nav-tabs">${tabs.map(([id, glyph, label]) => `<a href="#${id}" ${id === activeTab ? 'aria-current="page"' : ''}>${icon(glyph)}${label}</a>`).join('')}</div>
     <button class="dock-add" type="button" data-action="quick-add" aria-label="Добавить">${icon('plus')}</button></div>`;
@@ -1329,6 +1402,99 @@ function paymentFields(type, item) {
   return `<div class="money-input">${amount}</div>` + rate + (booking ? checkbox('Уже оплачено', 'paid', item.paid) : payer) + (type === 'expenses' ? details : editorGroup(booking ? 'Детали оплаты' : 'Доля оплаты', details, 'editor-money'));
 }
 
+function transferFields(item) {
+  const payer = item.payer ?? state.slot;
+  const legacy = Boolean(item.id && !item.allocations);
+  return pair(select('Кто переводит', 'payer', String(payer), trip().settings.names.map((name,i)=>[String(i),name])),
+    select('Валюта перевода', 'currency', item.currency || 'AED', currencies))
+    + (legacy ? field('Сумма старого перевода', 'legacy-amount', item.amount, 'number', maxMoney)
+      + checkbox('Указать, какие долги погасил перевод', 'allocate-legacy', false) : '')
+    + '<div data-transfer-allocation></div><p data-transfer-total class="meta" aria-live="polite"></p>';
+}
+
+function transferAvailability() {
+  const payer = Number(form.elements.payer.value);
+  const { debts } = finances({...trip(),transfers:trip().transfers.filter(t=>t.id!==edit.id)});
+  return Object.fromEntries(currencies.map(code=>[code,Math.max(0,debts[code]*(payer===0?-1:1))]));
+}
+
+function paintTransferFields(initial = false) {
+  const {item} = edit;
+  const currency = form.elements.currency.value;
+  const current = form.querySelector('[data-transfer-allocation]');
+  const legacy = form.elements['allocate-legacy'];
+  if (legacy) {
+    for (const name of ['payer','currency','legacy-amount']) form.elements[name].disabled = !legacy.checked && name !== 'legacy-amount';
+    form.elements['legacy-amount'].disabled = legacy.checked;
+  }
+  if (legacy && !legacy.checked) {
+    current.innerHTML = '';
+    form.querySelector('[data-transfer-total]').textContent = 'Распределение старого перевода сохранится как было.';
+    return;
+  }
+  const transferPayer = Number(form.elements.payer.value);
+  const available = transferAvailability();
+  const rates = trip().settings.rates;
+  const saved = new Map((item.allocations||[]).map(part=>[part.currency,part]));
+  const rows = currencies.filter(code=>available[code] || saved.has(code) && transferPayer===item.payer);
+  current.innerHTML = `<p class="meta">${escape(direction(transferPayer))}</p>` + rows.map(code=>{
+    const same = code===currency;
+    const existing = initial ? saved.get(code) : null;
+    const enabled = Boolean(existing || code===item.defaultDebt && available[code]);
+    const full = existing?.full ?? true;
+    const rate = same ? 1 : existing?.rate || (rates[code] && rates[currency] ? rates[code]/rates[currency] : '');
+    return `<fieldset class="transfer-allocation" data-debt="${code}">
+      ${checkbox('Погасить '+displayMinor(available[code],code),'apply-'+code,enabled)}
+      <div data-allocation-fields ${enabled?'':'hidden'}>
+        ${select('Погашение','mode-'+code,full?'full':'partial',[['full','Полное'],['partial','Частичное']])}
+        ${!same ? field('Курс · '+currency+' за 1 '+code,'fx-'+code,rate,'number','min="0.000000001" max="1000000000" step="any"') : ''}
+        <div data-partial ${full?'hidden':''}>${field('Сумма перевода, '+currency,'paid-'+code,existing ? existing.paidMinor/100 : '', 'number',maxMoney)}</div>
+        <p class="meta" data-part-result></p>
+      </div></fieldset>`;
+  }).join('') + (rows.length?'':'<p class="meta">Для этого направления нет задолженности.</p>');
+  paintTransferTotal();
+}
+
+function transferParts() {
+  const available = transferAvailability();
+  const currency = form.elements.currency.value;
+  return [...form.querySelectorAll('[data-debt]')].flatMap(row=>{
+    const code = row.dataset.debt;
+    if (!form.elements['apply-'+code].checked) return [];
+    const full = form.elements['mode-'+code].value==='full';
+    const rate = code===currency ? 1 : Number(form.elements['fx-'+code].value);
+    const original = edit.original?.allocations?.find(part=>part.currency===code);
+    const sameTransfer = currency===edit.original?.currency && Number(form.elements.payer.value)===edit.original?.payer;
+    const unchanged = sameTransfer && original && full===original.full && rate===original.rate
+      && (full || minor(form.elements['paid-'+code].value)===original.paidMinor);
+    if (unchanged) return [{...original,row}];
+    const validRate = Number.isFinite(rate) && rate>=1e-9 && rate<=1e9;
+    const paidMinor = full ? (validRate ? settlementMinor(available[code],rate) : 0) : minor(form.elements['paid-'+code].value);
+    const debtMinor = full ? available[code] : (validRate ? settlementMinor(paidMinor,rate,true) : 0);
+    if (!validRate || !Number.isSafeInteger(paidMinor) || paidMinor<1 || paidMinor>1e8
+        || !Number.isSafeInteger(debtMinor) || debtMinor<1 || debtMinor>available[code]) {
+      return [{row,error:'Проверь сумму и курс. Погашение должно быть в пределах долга.'}];
+    }
+    return [{row,currency:code,paidMinor,debtMinor,rate,full}];
+  });
+}
+
+function paintTransferTotal() {
+  const parts = transferParts();
+  const currency = form.elements.currency.value;
+  for (const row of form.querySelectorAll('[data-debt]')) {
+    const code = row.dataset.debt;
+    const enabled = form.elements['apply-'+code].checked;
+    row.querySelector('[data-allocation-fields]').hidden = !enabled;
+    row.querySelector('[data-partial]').hidden = form.elements['mode-'+code].value==='full';
+    const part = parts.find(part=>part.row===row);
+    row.querySelector('[data-part-result]').textContent = !part ? '' : part.error
+      || displayMinor(part.paidMinor,currency)+' → погашает '+displayMinor(part.debtMinor,code);
+  }
+  const total = parts.reduce((sum,part)=>sum+(part.paidMinor||0),0);
+  form.querySelector('[data-transfer-total]').textContent = total ? 'Фактический перевод · '+displayMinor(total,currency) : '';
+}
+
 function expenseCategories(selected) {
   return `<fieldset class="category-picker"><legend>Категория</legend><div class="category-options">
     ${categories.map(category => {
@@ -1392,7 +1558,8 @@ function createFields(type, item) {
     html += pair(field('Оценка на двоих, AED', 'price', item.price, 'number', maxMoney),
       checkbox('Место для еды', 'food', item.food ?? isFood(item.title || '')));
   }
-  if (['expenses', 'transfers', 'bookings'].includes(type)) html += paymentFields(type, item);
+  if (type === 'transfers') html += transferFields(item);
+  if (['expenses', 'bookings'].includes(type)) html += paymentFields(type, item);
   if (['wish','bookings'].includes(type)) {
     html += field('Адрес', 'address', item.address, 'text', 'maxlength="250"');
     html += locationFields(item, type);
@@ -1414,8 +1581,8 @@ function createFields(type, item) {
 
 function setRate(useDefault) {
   const currency = form.elements.currency;
-  if (!currency) return;
   const rate = form.elements.rate;
+  if (!currency || !rate) return;
   rate.readOnly = currency.value === 'AED';
   rate.parentElement.hidden = rate.readOnly;
   if (rate.readOnly || useDefault || !rate.value) rate.value = trip().settings.rates[currency.value] || '';
@@ -1451,6 +1618,18 @@ function openEditor(type, id, preset = {}) {
   form.dataset.editorType = preset.quick ? 'quick-expense' : type;
   setRate(false);
   setBookingLabels();
+  if (type === 'transfers') paintTransferFields(true);
+  if (type === 'wish' && !id && validPlacePhoto(item.photo) && !(item.files||[]).some(isImageFile)) {
+    const hint = document.createElement('p');
+    hint.className = 'meta';
+    hint.setAttribute('role','status');
+    hint.textContent = 'Готовим фото к сохранению…';
+    form.querySelector('.place-photo')?.after(hint);
+    edit.sourcePhoto = downloadPlacePhoto(item.photo).catch(()=>null).then(file=>{
+      hint.textContent = file ? 'Фото сохранится вместе с местом.' : 'Фото не загрузилось. Место можно сохранить без него.';
+      return file;
+    });
+  }
   const picker = form.querySelector('.location-picker');
   picker?.addEventListener('toggle', () => {
     if(!picker.open){pointPicker?.destroy();pointPicker=undefined;return;}
@@ -1550,7 +1729,7 @@ function openFoundPlace(found, { planDate, fromMap = false } = {}) {
   const existing = savedPlace(found.title);
   if (existing) {
     if (planDate === undefined) { openRecord('wish',existing.id); return; }
-    if (trip().route.some(event => event.wishId === existing.id)) {
+    if (trip().route.some(event => event.wishId === existing.id && (!planDate || event.date === planDate))) {
       notify('Это место уже есть в расписании.'); return;
     }
     openEditor('route',undefined,{...existing,id:undefined,wishId:existing.id,date:planDate||selectedDay||trip().settings.start||today()});
@@ -1565,7 +1744,20 @@ function openFoundPlace(found, { planDate, fromMap = false } = {}) {
 function assistantHistoryKey(){return offlineKey?'dubai-assistant:'+offlineKey:'';}
 function loadAssistantHistory(){try{const key=assistantHistoryKey(),rows=key?JSON.parse(localStorage.getItem(key)||'[]'):assistantHistory;return Array.isArray(rows)?rows.filter(x=>['user','assistant'].includes(x?.role)&&typeof x.content==='string').slice(-40):[];}catch{return [];}}
 function storeAssistantHistory(){try{const key=assistantHistoryKey();if(key)localStorage.setItem(key,JSON.stringify(assistantHistory.slice(-40)));}catch{}}
-function enrichAssistantDraft(d){if(!d?.data||d.targetId||!['route','wish'].includes(d.type))return d;const match=assistantRecentPlaces.find(p=>p.title.trim().toLowerCase()===String(d.data.title).trim().toLowerCase());return match?{...d,data:{...d.data,address:match.address||d.data.address,link:match.link,source:match.source,...(validLocation(match.location)?{location:match.location}:{}),...(validPlacePhoto(match.photo)?{photo:match.photo}:{})}}:d;}
+function enrichAssistantDraft(d) {
+  if (!d?.data || d.targetId || d.data.location || !['route','wish'].includes(d.type)) return d;
+  const match=assistantRecentPlaces.find(p=>placeKey(p.title)===placeKey(d.data.title) && validLocation(p.location));
+  if (!match) return d;
+  return {...d,data:{...d.data,...match,category:validPlaceCategory(match.category)?match.category:d.data.category,
+    note:d.data.note||match.note}};
+}
+function mergeAssistantDrafts(incoming) {
+  const fresh=incoming.filter(d=>['bookings','route','wish','expenses','transfers'].includes(d.type)&&d.data).map(enrichAssistantDraft);
+  const keys=new Set(fresh.filter(d=>d.type==='wish'&&!d.targetId).map(d=>placeKey(d.data.title)));
+  const prior=(assistantBatch?.drafts||[]).filter(d=>d.targetId || d.data.wishId
+    || !['wish','route'].includes(d.type) || !keys.has(placeKey(d.data.title)));
+  return [...prior,...fresh].slice(-8);
+}
 function chatMarkup(value){
   function inline(line){
     const pattern=/\*\*([^*\n]+)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"']+)|\*([^*\n]+)\*/g;
@@ -1603,6 +1795,7 @@ function assistantDraftButtons() {
   return drafts?.length ? `<div class="assistant-batch"><strong>Черновики · проверяй по одному</strong>
     ${drafts.map((d,i)=>`<article class="smart-result"><strong>${escape(d.data.title)}</strong>
       <small>${escape([labels[d.type],validPlaceCategory(d.data.category)?placeLabel(d.data):'',validLocation(d.data.location)?pointLabel(d.data.location):''].filter(Boolean).join(' · '))}</small>
+      ${d.type==='wish' && !d.targetId ? (placePhoto(d.data)||'<small>Подходящее фото не найдено</small>') : ''}
       ${button('Проверить','assistant-batch-review','subtle',`data-id="${i}"`)}</article>`).join('')}
     ${button('Очистить черновики','assistant-batch-clear','subtle')}</div>` : '';
 }
@@ -1671,9 +1864,7 @@ async function sendAssistant(prompt, context, history) {
       result = { ...localDraft, mode:'quick', reply:'Офлайн · черновик по тексту. Внешние сведения не проверены.' };
     }
     if (assistantRequest !== job || readSession() !== job.session || state?.slot !== job.slot) return;
-    if (Array.isArray(result.drafts) && result.drafts.length) assistantBatch={drafts:[
-      ...(assistantBatch?.drafts||[]), ...result.drafts.filter(d=>['bookings','route','wish','expenses','transfers'].includes(d.type)&&d.data).map(enrichAssistantDraft),
-    ].slice(0,8)};
+    if (Array.isArray(result.drafts) && result.drafts.length) assistantBatch={drafts:mergeAssistantDrafts(result.drafts)};
     if(result.places?.length) assistantRecentPlaces=result.places.slice(0,6);
     assistantResult = result;
     if(edit?.type==='assistant') edit.draft = ['bookings','route','wish','expenses','transfers'].includes(result.type) && result.data ? enrichAssistantDraft(result) : null;
@@ -1836,7 +2027,7 @@ async function saveEditor(event) {
   const optional = name => text(name) === '' ? null : numeric(name);
   const fields = names => Object.fromEntries(names.map(name => [name, text(name)]));
   try {
-    let update;const newUploads=[];
+    let update, sourcePhotoFailed = false;const newUploads=[];
     if (!unchanged(key, id, original, type)) throw new Error('Эта запись изменилась в другом окне. Откройте её заново.');
     if (type === 'settings'&&item.currencyOnly){const rates={AED:1,RUB:numeric('RUB'),USD:numeric('USD')};update=next=>{Object.assign(next.settings,{rates,ratesMode:'manual',ratesUpdatedAt:new Date().toISOString()});};}
     else if (type === 'settings'&&item.limitsOnly){const budget=numeric('budget'),personal=[numeric('personal0'),numeric('personal1')];update=next=>{Object.assign(next.settings,{budget,personal});};}
@@ -1856,14 +2047,26 @@ async function saveEditor(event) {
       };
     } else {
       const record = { id: id || randomId(), ...fields(['title', 'note', 'date']), files: [] };
-      if (['expenses', 'transfers', 'bookings'].includes(type)) {
+      if (type === 'transfers') {
+        if (item.id && !item.allocations && !data.has('allocate-legacy')) {
+          Object.assign(record,{amount:numeric('legacy-amount'),currency:item.currency,rate:item.rate,payer:item.payer});
+        } else {
+          const currency = text('currency');
+          const parts = transferParts();
+          if (!parts.length) throw Error('Выбери задолженность для погашения.');
+          if (parts.some(part=>part.error)) throw Error(parts.find(part=>part.error).error);
+          const allocations = parts.map(({row,...part})=>part);
+          const total = allocations.reduce((sum,part)=>sum+part.paidMinor,0);
+          if (total>1e8) throw Error('Максимальная сумма перевода — 1 000 000.');
+          Object.assign(record,{amount:total/100,currency,rate:item.currency===currency && item.rate || trip().settings.rates[currency] || 1,payer:numeric('payer'),allocations});
+        }
+      }
+      if (['expenses', 'bookings'].includes(type)) {
         const amount = numeric('amount');
         const currency = text('currency');
         const rate = amount ? numeric('rate') : 1;
         if (amount > 0 && !rate) throw new Error('Укажите курс к AED для этой записи.');
-        if (amount > 0 && toFils(amount, rate) < 1) throw new Error('Сумма после пересчёта меньше 0,01 AED.');
-        Object.assign(record, { amount, currency, rate, payer: numeric('payer') });
-        if (type !== 'transfers') record.share = numeric('share');
+        Object.assign(record, { amount, currency, rate, payer: numeric('payer'), share: numeric('share') });
       }
       if (type === 'expenses') {Object.assign(record, { category: text('category'), routeId: item.routeId || '' });if(validLocation(draft.point))record.location=draft.point;}
       if(type==='transfers'&&validLocation(draft.point))record.location=draft.point;
@@ -1903,6 +2106,16 @@ async function saveEditor(event) {
       if(type==='expenses' && !id){const matches=duplicateExpenses(trip(),record);if(matches.length&&!confirm('Возможный дубль: '+matches.map(x=>x.title+' · '+money(x.amount,x.currency)).join('; ')+'\nСохранить отдельную покупку?'))return;}
       let selected = data.getAll('files').filter(file => file.size);
       if(['route','bookings','wish'].includes(type))selected=await Promise.all(selected.map(file=>compressTripPhoto(file)));
+      if (type==='wish' && draft.sourcePhoto && !selected.length && !data.has('remove-route-photo')) {
+        const file = await draft.sourcePhoto;
+        if (file) {
+          selected.push(file);
+          record.photo = {...item.photo,stored:true};
+        } else {
+          delete record.photo;
+          sourcePhotoFailed = true;
+        }
+      }
       if(type==='route')record.photoHidden=!!data.has('remove-route-photo')&&!selected.length;
       const inherited = (item.files || []).filter(file => data.has('keep-' + file.id)&&!(['route','wish'].includes(type)&&(selected.length||data.has('remove-route-photo'))&&/\.(jpe?g|png|webp|heic|heif)$/i.test(file.name)));
       if(['route','wish'].includes(type)&&selected.length>1)throw Error('Выберите только одно фото');
@@ -1930,7 +2143,7 @@ async function saveEditor(event) {
         if (type === 'expenses' && !id && record.routeId && next.expenses.some(expense => expense.routeId === record.routeId)) {
           throw new Error('Оплата этого события уже записана.');
         }
-        if (type === 'route' && !id && record.wishId && next.route.some(event => event.wishId === record.wishId)) {
+        if (type === 'route' && !id && record.wishId && next.route.some(event => event.wishId === record.wishId && event.date === record.date)) {
           throw new Error('Место уже добавлено в маршрут.');
         }
         next[key] = id ? next[key].map(entry => entry.id === id ? record : entry) : [...next[key], record];
@@ -1940,7 +2153,7 @@ async function saveEditor(event) {
     if(draft.batchDraft&&assistantBatch){assistantBatch.drafts=assistantBatch.drafts.filter(d=>d!==draft.batchDraft);if(assistantBatch.drafts.length)openAssistant();else{assistantBatch=null;dialog.close();}}else dialog.close();
     if(draft.mapPreviewSave){mapPreview=null;activePin='';if(page()==='map')render();}
     if(draft.planAfterSave){const place=trip().wish.find(w=>w.title===text('title'));if(place)openEditor('route',undefined,{...place,id:undefined,wishId:place.id,date:draft.linkedPlanDate||selectedDay||trip().settings.start||today()});}
-    notify(newUploads.length && pendingOffline() ? 'Фото сохранено на устройстве · ожидает отправки' : 'Сохранено');
+    notify(sourcePhotoFailed ? 'Место сохранено без фото' : newUploads.length && pendingOffline() ? 'Фото сохранено на устройстве · ожидает отправки' : 'Сохранено');
   } catch (error) { showError(form, error); }
   finally { submit.disabled = false; }
 }
@@ -1970,7 +2183,14 @@ form.addEventListener('click', event => {
   updateSplit();
 });
 form.addEventListener('input', event => { if (edit?.type==='assistant' && event.target.name==='prompt') assistantText=event.target.value; if (event.target.name === 'share') updateSplit(); if(edit?.type==='global-search'&&event.target.name==='query')paintGlobalSearch(); });
+form.addEventListener('input', event => {
+  if (edit?.type === 'transfers' && /^(?:fx|paid)-/.test(event.target.name)) paintTransferTotal();
+});
 form.addEventListener('change', event => {
+  if (edit?.type === 'transfers') {
+    if (['payer','currency','allocate-legacy'].includes(event.target.name)) paintTransferFields();
+    else if (/^(?:mode|apply)-/.test(event.target.name)) paintTransferTotal();
+  }
   if (event.target.name === 'currency') setRate(true);
   if (event.target.name === 'placeCategory' && edit?.type === 'wish') edit.categoryChosen = true;
   if (event.target.name === 'kind') setBookingLabels();
@@ -2153,7 +2373,7 @@ async function actions(event) {
       const d=assistantBatch?.drafts[Number(id)];
       if(!d)return;
       if(d.targetId&&!trip()[d.type]?.some(x=>x.id===d.targetId))throw new Error('Запись уже удалена.');
-      if(d.type==='wish'&&!d.targetId&&validLocation(d.data.location)) {
+      if(d.type==='wish'&&!d.targetId) {
         const existing = savedPlace(d.data.title);
         openFoundPlace(d.data,{planDate:d.planDate});
         if(!existing) edit.batchDraft=d;
@@ -2227,8 +2447,8 @@ async function actions(event) {
       const preset = { date: date || (type === 'route' ? trip().settings.start || today() : '') };
       if (food === 'true') preset.food = true;
       if (!id && type === 'transfers') {
-        const { debt } = finances(trip());
-        if (debt) Object.assign(preset, { payer: debt > 0 ? 1 : 0, amount: Math.abs(debt) / 100, title: 'Взаиморасчёт' });
+        const first = debtRows(finances(trip()))[0];
+        Object.assign(preset,{title:'Взаиморасчёт', ...(first ? {payer:first.payer,currency:first.currency,defaultDebt:first.currency} : {})});
       }
       openEditor(type, id, preset);
     }
@@ -2315,7 +2535,11 @@ async function actions(event) {
 }
 
 document.addEventListener('click', actions);
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  render();
+  if (location.hash === '#expenses/settlement') document.getElementById('settlement')?.scrollIntoView();
+  else window.scrollTo(0, 0);
+});
 
 async function refresh() {
   if (!state?.trip || dialog.open || writes || document.hidden || app.contains(document.activeElement) && document.activeElement.matches('input:not([readonly])')) return;
@@ -2361,6 +2585,7 @@ async function connectTrip() {
     if (cloud && !state?.trip) clearSession();
     if(cloud && offlineKey && state?.trip) { try { await persistOffline({base:state,local:state.trip}); } catch { offlineKey=''; offlineError='Локальное хранилище недоступно'; } }
     render();
+    if (offlineDoc) cacheSyncedPlacePhotos();
   }
   bootFailed = false;
   void updateDashboardQuote().catch(() => {});

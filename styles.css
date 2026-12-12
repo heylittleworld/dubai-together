@@ -1564,3 +1564,20 @@ body:has(#editor[open]) #map-sheet { visibility: hidden; }
 .balance-card small,.settlement-head p { color:#75503c; }
 .settlement-head strong { color:#5b321e; font-size:clamp(1.3rem,5.1vw,1.6rem); }
 .balance-card .icon-badge,.settlement-head .icon-badge { color:#985830; }
+
+#settlement { scroll-margin-top: calc(80px + env(safe-area-inset-top)); }
+#app[data-section=expenses] .settlement-head { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; }
+.settlement .settlement-head h2 { margin:0; overflow-wrap:anywhere; }
+#app[data-section=expenses] .settlement-head>.btn { grid-column:3; justify-self:end; font-size:.8rem; padding-inline:10px; white-space:normal; }
+.settlement-balances { list-style:none; padding:0; margin:8px 0; }
+.settlement-balances li { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding:6px 0; }
+.settlement-balances li + li { border-top:1px solid #73502d25; }
+.settlement-direction { display:flex; align-items:center; gap:5px; min-width:0; font-size:.85rem; overflow-wrap:anywhere; }
+.settlement-direction .avatar { width:27px; height:27px; flex:none; }
+.settlement-history-line { margin:0 12px 8px; }
+.transfer-allocation { margin:8px 0; padding:8px 12px; border:1px solid #8064b535; border-radius:14px; min-width:0; }
+.transfer-allocation [hidden] { display:none !important; }
+@media (max-width:380px) {
+  #app[data-section=expenses] .settlement-head { grid-template-columns:auto minmax(0,1fr); }
+  #app[data-section=expenses] .settlement-head>.btn { grid-column:2; justify-self:start; }
+}

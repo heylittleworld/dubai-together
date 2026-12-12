@@ -183,7 +183,7 @@ export async function handle(event) {
   const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]));
   const allowedOrigin = process.env.DUBAI_APP_ORIGIN;
   const originOK = allowedOrigin && headers.origin === allowedOrigin;
-  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.8' };
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.8', 'X-Dubai-Build': '26' };
   if (originOK) baseHeaders['Access-Control-Allow-Origin'] = allowedOrigin;
   try {
     if (!originOK) throw failure(403, 'Адрес приложения не разрешён.');

@@ -48,7 +48,22 @@ globalThis.fetch = async (input, config) => {
     const place=lookup.get(url.searchParams.get('text'));
     return Response.json({features:place?[{properties:place}]:[]});
   }
-  if (url.hostname.endsWith('wikipedia.org')) return Response.json({ query:{pages:[]} });
+  if (url.hostname.endsWith('wikipedia.org')) return Response.json({query:{pages:lookupFailed?[]:[
+    {title:'Ferrari World',description:'Amusement park in Abu Dhabi',index:1,fullurl:'https://en.wikipedia.org/wiki/Ferrari_World',
+      coordinates:[{lat:ferrari.lat,lon:ferrari.lon}],pageimage:'Ferrari World logo.svg',pageprops:{wikibase_item:'Q673656'}},
+  ]}});
+  if (url.hostname === 'www.wikidata.org') return Response.json({claims:{P18:[{mainsnak:{datavalue:{value:'Ferrari park.jpg'}}}]}});
+  if (url.hostname === 'commons.wikimedia.org') return Response.json({query:{pages:[{title:'File:Ferrari park.jpg',
+    imageinfo:[{thumburl:'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/example/Ferrari_park.jpg/960px-Ferrari_park.jpg',
+      descriptionurl:'https://commons.wikimedia.org/wiki/File:Ferrari_park.jpg',mime:'image/jpeg',
+      extmetadata:{Artist:{value:'Photographer'},LicenseShortName:{value:'CC BY-SA 3.0'},LicenseUrl:{value:'https://creativecommons.org/licenses/by-sa/3.0/'}}}]}]}});
+  if (url.hostname === 'thumb.wikimedia.org') return new Response(null,{headers:{'content-type':'image/jpeg','content-length':'4830'}});
+  if (url.hostname === 'ai.api.cloud.yandex.net') return Response.json({choices:[{message:{content:JSON.stringify({
+    searchTool:'places',searchQuery:'Ferrari World',reply:'Нашёл место',drafts:[
+      {type:'wish',title:'Феррари парк'},
+      {type:'route',title:'Ferrari World',date:'2026-12-19'},
+    ],
+  })}}]});
   throw Error('Unexpected mocked endpoint: '+url.hostname);
 };
 try {
@@ -61,7 +76,9 @@ try {
   assert.equal(limitRejections,1);
   assert.deepEqual(buckets,['places:0','assistant:0']);
   legacy=false;
-  assert.equal((await search()).headers['X-Dubai-Release'],'7.8');
+  const headers=(await search()).headers;
+  assert.equal(headers['X-Dubai-Release'],'7.8');
+  assert.equal(headers['X-Dubai-Build'],'26');
   assert.equal(buckets.at(-1),'places:0');
   databasePermissionDenied=true;
   const length=buckets.length;
@@ -72,6 +89,19 @@ try {
   const ask = prompt=>makeDraft(prompt,'2026-12-18',trip,0,{mode:'auto'});
   const ferrariDraft=(await ask('Добавь Феррари парк в места к посещению')).drafts[0];
   assert.equal(ferrariDraft.data.category,'entertainment');
+  assert.equal(ferrariDraft.data.photo.artist,'Photographer');
+  assert.match(ferrariDraft.data.note,/Amusement park/);
+  process.env.YANDEX_ASSISTANT_API_KEY='mock';
+  process.env.YANDEX_VISION_FOLDER_ID='mock';
+  const combined=await ask('Можешь добавить в вишлист Феррари парк?');
+  assert.equal(combined.drafts.length,1);
+  assert.equal(combined.drafts[0].type,'wish');
+  assert.equal(combined.drafts[0].data.photo.license,'CC BY-SA 3.0');
+  assert.equal(combined.places,undefined);
+  assert.equal(combined.drafts[0].planDate,undefined);
+  const scheduled=await ask('Можешь добавить посещение Феррари на второй день?');
+  assert.equal(scheduled.drafts.length,1);
+  assert.equal(scheduled.drafts[0].planDate,'2026-12-19');
   assert.deepEqual(ferrariDraft.data.location,{lat:ferrari.lat,lng:ferrari.lon});
   assert.equal((await ask('Добавь Дубай Молл')).drafts[0].data.title,'Dubai Mall');
   assert.equal((await ask('Добавь Бурдж-Халифу в планы на второй день')).drafts[0].planDate,'2026-12-19');
@@ -80,7 +110,7 @@ try {
   trip.bookings.push({ kind:'Отель',title:'Test Hotel',location:{lat:25.1,lng:55.17} });
   assert.equal((await ask('Найди ресторан рядом с нашим отелем')).places[0].category,'restaurant');
   lookupFailed=true;
-  const partial=await ask('Добавь Феррари парк в места к посещению');
+  const partial=await ask('Сохрани Неизвестный объект в коллекцию');
   assert.equal(partial.drafts[0].data.location,undefined);
   assert.match(partial.reply,/Координаты подтвердить не удалось/);
 } finally { globalThis.fetch=fetchReal; }
