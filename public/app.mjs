@@ -51,6 +51,7 @@ const iconPaths = {
   navigation: 'M3 11 21 3l-8 18-3-7-7-3z',
   map: 'm3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15',
   transfer: 'M3 8h17m-4-4 4 4-4 4m5 4H4m4-4-4 4 4 4',
+  settings: 'm10 3-.8 2.6-2 .9-2.6-.7-2 3.4 1.9 1.9v2l-1.9 1.9 2 3.4 2.6-.7 2 .9.8 2.4h4l.8-2.4 2-.9 2.6.7 2-3.4-1.9-1.9v-2l1.9-1.9-2-3.4-2.6.7-2-.9L14 3zm2 6a3 3 0 1 1 0 6 3 3 0 0 1 0-6z',
   car: 'M4 17v3m16-3v3M5 10l2-5h10l2 5m-15 0h16l1 7H3zm3 3h2m6 0h2',
   food: 'M4 3v6a3 3 0 0 0 6 0V3M7 3v18m13 0V3c-3 1-5 4-5 9h5',
   shop: 'M5 8h14l2 13H3zm4 0V6a3 3 0 0 1 6 0v2',
@@ -134,7 +135,7 @@ let section = 'days';
 let selectedDay = '';
 let foodOnly = false;
 let expenseMode = 'all';
-let expenseView = 'overview';
+let expenseView = 'list';
 let categoryPerson = 'all';
 let expandedCategory = '';
 let toastTimer;
@@ -781,15 +782,15 @@ function tripDates() {
   return short.formatRange ? short.formatRange(first, last) : short.format(first) + ' — ' + short.format(last);
 }
 
-function budget(finance, detailed = false) {
-  const { names, personal, budget: overall } = trip().settings;
+function budget(finance, detailed = false, content = '') {
+  const { names, personal } = trip().settings;
   const { total, shares, estimatedShares, unconverted } = finance;
   const actual = displayCurrency() === 'AED' ? finance : finances(trip(),'AED');
   const incomplete = missingFX(actual.unconverted);
   const firstPercent = total ? Math.round(shares[0] / total * 100) : 0;
   const percentages = [firstPercent, total ? 100 - firstPercent : 0];
   const trackLabel = total ? names.map((name,i)=>name+' · '+percentages[i]+'%').join(', ') : '';
-  return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="budget-cards budget-total">
+  return panel(iconBadge('wallet') + (detailed ? 'Расходы поездки' : 'Бюджет поездки'), `<div class="budget-cards budget-total">
     <div>${detailed ? '<span class="meta">Фактические расходы</span>' : ''}<strong>${subtotal(total,finance.estimated,unconverted)}</strong></div>
     </div>
     ${spendingTrack(shares,percentages,trackLabel ? 'Доли расходов: '+trackLabel : '')}
@@ -797,15 +798,11 @@ function budget(finance, detailed = false) {
       <div class="budget-person-head">${avatar(name,i)}<span class="person-name">${escape(name)}</span>
         <strong>${total || !missingFX(unconverted) ? displayedTotal(shares[i],estimatedShares[i]) : '—'}</strong>
       </div>
-      ${detailed ? `<p class="budget-paid"><span>Оплатила</span> <strong>${total || !missingFX(unconverted) ? displayedTotal(finance.paid[i],finance.estimatedPaid[i]) : '—'}</strong></p>` : ''}
       ${budgetLimit('Личный лимит',actual.shares[i],toFils(personal?.[i]||0,1),actual.estimatedShares[i],incomplete,
         {detailed, label:'Лимит '+name})}
     </div>`).join('')}</div>
-    ${exchangeWarning(unconverted)}
-    ${detailed && overall>0 ? `<div class="budget-overall">
-      ${budgetLimit('Общий лимит',actual.total,toFils(overall||0,1),actual.estimated,incomplete,{detailed:true})}
-    </div>` : ''}`,
-    detailed ? button('Лимиты','limits-settings','subtle','aria-label="Настроить лимиты"') : '',
+    ${exchangeWarning(unconverted)}${content}`,
+    detailed ? button('Лимиты','limits-settings','subtle','aria-label="Настроить личные лимиты"') : '',
     detailed ? 'budget-panel budget-detailed' : 'budget-panel');
 }
 
@@ -819,8 +816,9 @@ function budgetLimit(title, spent, cap, estimated, incomplete, { detailed = fals
   const percent = spent / cap * 100;
   const tone = remaining < 0 ? 'over' : percent >= 70 ? 'near' : 'ok';
   const approx = estimated ? '≈ ' : '';
+  const limitValue = displayCurrency()==='AED' ? limit : approx+format.format(spent/100)+' / '+limit;
   return `<div class="budget-limit">
-    ${detailed ? `<div class="budget-limit-head"><span>${title}</span><strong>${approx}${format.format(spent/100)} / ${limit}</strong></div>` : ''}
+    ${detailed ? `<div class="budget-limit-head"><span>${title}</span><strong>${limitValue}</strong></div>` : ''}
     <progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape(label)}"></progress>
     <p class="personal-limit-caption ${tone}">${detailed ? `<strong>${approx}${Math.round(percent)}%</strong> · ` : ''}${remaining < 0 ? 'Сверх лимита' : 'Осталось'} <strong>${approx}${displayMinor(Math.abs(remaining),'AED')}</strong></p>
   </div>`;
@@ -896,7 +894,7 @@ function home(finance) {
       <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'map' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="map-all"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<strong>${title}</strong><b>${count}</b></a>`).join('')}</div>
       ${budget(finance)}
-      ${panel(iconBadge('transfer','yellow')+'Конвертер',converterPanel(),'','home-converter')}
+      ${converterPanel()}
 
       <a class="balance-card" href="#expenses/settlement">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong>
         <small>${escape(!debts.length?'Вы рассчитались':mixed?'Взаимные задолженности':direction(debts[0].payer))}</small></span>
@@ -917,7 +915,7 @@ function expenseEntry(item, type, unapplied = 0) {
   const converted = transfer || item.currency === displayCurrency() ? '' : value === null
     ? 'Курс недоступен' : displayedTotal(value,true);
   const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
-    : `${names[item.payer]} · ${item.category}`;
+    : `Оплатила ${names[item.payer]} · ${item.category}`;
   const entryDate = booking ? item.paidDate : item.date;
   return `<article class="ledger-entry compact-ledger">
     <button class="record-row" type="button" data-action="${booking ? 'record' : 'edit'}" ${actionData(type, item.id)}>
@@ -939,13 +937,11 @@ const categoryChartColors = {
   Проживание:'#d9a88d', Перелёт:'#9e76cf', Транспорт:'#72b3a0', Еда:'#d975a1',
   Развлечения:'#c8ab59', Покупки:'#df8c67', Другое:'#7c9fca',
 };
-function categoriesBreakdown(finance) {
+function categoriesBreakdown(finance, peopleFilter = '') {
   const names = trip().settings.names;
   const currency = displayCurrency();
   const person = categoryPerson === 'all' ? null : Number(categoryPerson);
   const people = person === null ? [0,1] : [person];
-  const chips = [['all','Обе'],['0',names[0]],['1',names[1]]]
-    .map(([value,label])=>`<button type="button" class="chip${value==='all'?'':' person-'+value}" data-action="category-person" data-mode="${value}" aria-pressed="${categoryPerson===value}"><span>${escape(label)}</span></button>`).join('');
   const mergeMissing = maps => {
     const result = {};
     for (const map of maps) for (const [code,value] of Object.entries(map)) result[code]=(result[code]||0)+value;
@@ -957,7 +953,6 @@ function categoriesBreakdown(finance) {
     visibleItems:row.items.filter(entry=>person===null || entry.original[person]>0),
   })).filter(row=>row.visibleItems.length).sort((a,b)=>b.value-a.value || a.category.localeCompare(b.category,'ru'));
   const total = person===null ? finance.total : finance.shares[person];
-  const estimated = person===null ? finance.estimated : finance.estimatedShares[person];
   const unconverted = mergeMissing(rows.map(row=>row.unconvertedForFilter));
   const partial = missingFX(unconverted);
   const name = person===null ? 'Обе' : names[person];
@@ -975,13 +970,12 @@ function categoriesBreakdown(finance) {
       class="donut-seg" stroke-width="16" stroke-dasharray="${dash} ${Math.max(0,circumference-dash)}" stroke-dashoffset="${-start}"
       data-action="category-toggle" data-cat="${escape(row.category)}" role="button" tabindex="0" aria-label="${escape(label)}" aria-expanded="${expandedCategory===row.category}"><title>${escape(label)}</title></circle>`;
   }).join('');
-  const number=partial&&!total?'—':(estimated?'≈ ':'')+format.format(total/100);
-  const donut=`<div class="categories-donut-wrap"><svg class="category-donut" viewBox="0 0 140 140" role="group" aria-label="${escape('Расходы по категориям · '+name)}">
+  const donut=total>0 ? `<div class="categories-donut-wrap"><svg class="category-donut" viewBox="0 0 140 140" role="group" aria-label="${escape('Расходы по категориям · '+name)}">
     <circle cx="70" cy="70" r="${radius}" fill="none" stroke="var(--line,#eee6f5)" stroke-width="16"/>
     <g transform="rotate(-90 70 70)">${segments}</g>
-    <g pointer-events="none"><text x="70" y="64" text-anchor="middle" class="donut-total"${number.length>10?' textLength="86" lengthAdjust="spacingAndGlyphs"':''}>${escape(number)}</text>
-    <text x="70" y="80" text-anchor="middle" class="donut-unit">${partial&&!total?'Нет курса':escape(currency)}</text></g>
-  </svg><p class="donut-label">${escape(partial?'Пересчитано · '+name:person===null?'Всего расходов':name)}</p></div>`;
+    <g pointer-events="none"><text x="70" y="65" text-anchor="middle" class="donut-total">${rows.length}</text>
+    <text x="70" y="83" text-anchor="middle" class="donut-unit">${{one:'категория',few:'категории',many:'категорий'}[dayPlural.select(rows.length)]}</text></g>
+  </svg></div>` : '';
   const legend=rows.map(row=>{
     const [glyph,tone]=categoryVisual[row.category]||categoryVisual.Другое;
     const isOpen=expandedCategory===row.category;
@@ -995,33 +989,58 @@ function categoriesBreakdown(finance) {
         <span class="category-row-meta"><span class="category-pct">${total&&row.value?escape(percentLabel(row.value)):row.value===0&&!missingFX(row.unconvertedForFilter)?'0%':'—'}</span>${bar}</span></span>
       </button>${items}</div>`;
   }).join('');
-  return panel(iconBadge('pie','mint')+'Расходы по категориям',`<div class="categories-breakdown">
-    <div class="categories-overview">${donut}<div class="chips categories-filter">${chips}</div></div>
-    ${partial?`<p class="meta categories-fx">Диаграмма показывает только пересчитанные суммы. ${escape(originalTotals(unconverted))} · курс недоступен.</p>`:''}
+  return `<div class="finance-categories categories-breakdown${donut ? ' has-donut' : ''}">
+    ${peopleFilter}${donut}
+    ${partial?`<p class="meta categories-fx">Курс недоступен: ${escape(originalTotals(unconverted))}</p>`:''}
     <div class="categories-legend">${legend||'<p class="empty">В этой подборке пока нет расходов.</p>'}</div>
-  </div>`,'','finance-categories');
+  </div>`;
 }
 
-function expenses(finance) {
+function expenseHistory() {
   const modes = [['all', 'Все'], ['shared', 'Совместные'], ['personal', 'Личные']];
   const entries = [
     ...trip().expenses.map(item => ({ ...item, type: 'expenses' })),
     ...trip().bookings.filter(item => item.paid && item.amount > 0).map(item => ({ ...item, date: item.paidDate || item.date, type: 'bookings' })),
   ];
   const history = sorted(entries).reverse();
-  const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : (item.share ?? 50) > 0 && (item.share ?? 50) < 100));
-  const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
-  const potentialDuplicates = history.filter((item,i)=>history.some((other,j)=>j<i&&other.id!==item.id&&other.date===item.date&&other.currency===item.currency&&Math.round(other.amount*100)===Math.round(item.amount*100)));
-  const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
-  const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
-    + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'), '', 'finance-history');
+  const filtered = history.filter(item => {
+    const share = item.share ?? 50;
+    const shared = share > 0 && share < 100;
+    const owned = categoryPerson === 'all' || (categoryPerson === '0' ? share > 0 : share < 100);
+    return owned && (expenseMode === 'all' || (expenseMode === 'shared' ? shared : !shared));
+  });
+  const filters = modes.map(([value, name]) => `<button type="button" class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
+  const possibleDuplicates = filtered.filter(item=>history.some(other=>other.id!==item.id && other.date===item.date
+    && other.currency===item.currency && Math.round(other.amount*100)===Math.round(item.amount*100)));
+  return `<div class="finance-history">
+    <div class="chips expense-kind-filter" role="group" aria-label="Тип расходов">${filters}</div>
+    ${filtered.length ? filtered.map(item=>expenseEntry(item,item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'}
+    ${possibleDuplicates.length ? `<details class="expense-duplicates"><summary>Возможные дубли</summary>
+      <p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки.</p>
+      ${possibleDuplicates.map(item=>expenseEntry(item,item.type)).join('')}
+    </details>` : ''}
+  </div>`;
+}
+
+function expenseBrowser(finance) {
+  const names = trip().settings.names;
+  const views = [['list','Список'],['categories','По категориям']];
+  const people = [['all','Обе'],['0',names[0]],['1',names[1]]];
+  const peopleFilter = `<div class="chips categories-filter" role="group" aria-label="Участницы">${people.map(([mode,label])=>
+    `<button type="button" class="chip${mode==='all'?'':' person-'+mode}" data-action="category-person" data-mode="${mode}" aria-pressed="${categoryPerson===mode}"><span>${escape(label)}</span></button>`).join('')}</div>`;
+  return `<div class="expense-browser">
+    <div class="plan-tabs expense-views" role="group" aria-label="Представление расходов">${views.map(([mode,label])=>
+      `<button type="button" class="chip" data-action="expense-view" data-mode="${mode}" aria-pressed="${expenseView===mode}">${label}</button>`).join('')}</div>
+    ${expenseView==='categories' ? categoriesBreakdown(finance,peopleFilter) : peopleFilter+expenseHistory()}
+  </div>`;
+}
+
+function expenses(finance) {
+  const content = `<div class="finance-toolbar"><span class="finance-currency-label">Валюта отчёта</span>${currencySwitch()}</div>${expenseBrowser(finance)}`;
   return header('Расходы') + `<div class="sections expense-stack">
       ${settlementCard(finance)}
-      ${fullHistory}
-      ${categoriesBreakdown(finance)}
-      ${currencyPanel()}
-      ${budget(finance,true)}
-      ${duplicateNotice}
+      ${budget(finance,true,content)}
+      ${converterPanel()}
     </div>`;
 }
 
@@ -1314,74 +1333,69 @@ function openMapSearch(){
 function checklistPanel(){const tasks=Object.entries(trip().settings.checklist||{}).filter(([,v])=>v!==null);return panel(iconBadge('check','mint')+'Чек-лист',`<div class="checklist-items">${tasks.map(([id,t])=>`<div class="checklist-row"><button type="button" class="chip" data-action="checklist-toggle" data-id="${id}" aria-pressed="${t.done}">${icon(t.done?'check':'plus')}</button><span class="${t.done?'task-done':''}">${escape(t.title)}</span>${button('×','checklist-delete','subtle',`data-id="${id}"`)}</div>`).join('')||'<p class="meta">Добавьте вещи и задачи для поездки.</p>'}</div><form id="checklist-form" class="inline-tool"><input name="title" maxlength="150" required placeholder="Новая задача" aria-label="Новая задача"><button class="btn primary" type="submit">+</button></form>`);}
 let converterFields = { amount: '100', from: 'AED', to: 'RUB' };
 const quoteDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
-function converterPanel(compact = false) {
-  const options = selected => currencies.map(c => `<option ${c === selected ? 'selected' : ''}>${c}</option>`).join('');
-  return `<div class="converter-details"><div class="converter-grid">
-    <label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="${escape(converterFields.amount)}"></label>
-    <label class="field">Из валюты<select id="convert-from">${options(converterFields.from)}</select></label>
-    <button type="button" class="chip convert-swap" data-action="convert-swap" aria-label="Поменять валюты местами">⇄</button>
-    <label class="field">В валюту<select id="convert-to">${options(converterFields.to)}</select></label>
-    <output id="convert-result" class="convert-result" aria-live="polite"></output></div>
-    <div class="converter-rate-line"><p id="convert-rate-status" class="meta" role="status"></p>
-      ${compact ? button('⟳','converter-refresh','subtle converter-refresh-icon','data-mode="compact" aria-label="Обновить курсы" title="Обновить курсы"') : ''}
-    </div>${compact ? '' : `<div class="actions converter-actions">
-      ${button('Обновить','converter-refresh','subtle')}
-      ${button(manualConverter ? 'Онлайн-курс' : 'Ручной курс','converter-mode','subtle')}
-    </div>`}
-    <a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a></div>`;
+function converterPanel() {
+  const options = selected => currencies.map(c => `<option ${c===selected ? 'selected' : ''}>${c}</option>`).join('');
+  const action = `<button type="button" class="btn subtle converter-gear" data-action="converter-settings"
+    aria-label="Настройки конвертера" title="Настройки конвертера">${icon('settings')}</button>`;
+  return panel(iconBadge('transfer','yellow')+'Конвертер',`<div class="converter-pair">
+    <div class="converter-value"><select id="convert-from" aria-label="Исходная валюта">${options(converterFields.from)}</select>
+      <input id="convert-amount" aria-label="Исходная сумма" type="number" inputmode="decimal" min="0" step="0.01" value="${escape(converterFields.amount)}"></div>
+    <button type="button" class="chip convert-swap" data-action="convert-swap" aria-label="Поменять валюты местами">${icon('transfer')}</button>
+    <div class="converter-value"><select id="convert-to" aria-label="Валюта результата">${options(converterFields.to)}</select>
+      <output id="convert-result" class="convert-result" aria-label="Результат конвертации" aria-live="polite"></output></div>
+    </div><p id="convert-rate-status" class="meta converter-rate" role="status"></p>`,action,'home-converter converter-panel');
 }
-function currencyPanel() {
+
+function openConverterSettings() {
   const settings = trip().settings;
-  return panel(iconBadge('transfer','yellow')+'Валюты и конвертер',`
-    <div class="finance-toolbar"><span class="finance-currency-label">Валюта отчёта</span>${currencySwitch()}</div>
-    ${converterPanel(true)}
-    <details class="currency-settings-details"><summary>Настройки курса</summary>
-      <label class="converter-source">Курс конвертера
-        <select id="converter-source">
-          <option value="online" ${manualConverter ? '' : 'selected'}>Онлайн</option>
-          <option value="trip" ${manualConverter ? 'selected' : ''}>Курс поездки</option>
-        </select>
-      </label>
-      <p class="rate-line">${escape(rateSummary())}</p>
-      <div class="actions">
-        ${settings.ratesMode==='auto' ? button('Выключить авто','disable-auto-rates','subtle') : button('Включить авто','refresh-rates','subtle')}
-        ${button('Изменить курс','currency-settings','subtle')}
-      </div>
-    </details>`,'','currency-panel');
-}
-function paintConverter() {
-  const amount = app.querySelector('#convert-amount');
-  if (!amount || !state?.trip) return;
-  const from = app.querySelector('#convert-from').value, to = app.querySelector('#convert-to').value;
-  converterFields = { amount: amount.value, from, to };
-  const usingQuote = !manualConverter && cachedQuote;
-  const rates = usingQuote ? cachedQuote.rates : trip().settings.rates;
-  const value = Number(amount.value);
-  const output = app.querySelector('#convert-result');
-  output.textContent = rates[from] > 0 && rates[to] > 0 && amount.value !== '' && Number.isFinite(value) && value >= 0
-    ? money(value * rates[from] / rates[to], to) : 'Нет курса или суммы';
-  const fallback = usingQuote ? 'Курс получен ' + quoteDate.format(cachedQuote.fetchedAt) + ' · Дубай'
-    : manualConverter ? 'Ручной курс поездки' : 'Сохранённый курс поездки';
-  app.querySelector('#convert-rate-status').textContent = !navigator.onLine
-    ? 'Офлайн · ' + fallback : manualConverter ? fallback : quoteError ? quoteError + ' · ' + fallback : quoteRequest ? 'Обновляем курс…' : fallback;
-  const refresh = app.querySelector('[data-action="converter-refresh"]');
-  if (refresh) {
-    refresh.disabled = !navigator.onLine || Boolean(quoteRequest);
-    if (refresh.dataset.mode === 'compact') refresh.hidden = manualConverter && trip().settings.ratesMode !== 'auto';
-  }
-}
-app.addEventListener('change', event => {
-  if (event.target.id !== 'converter-source') return;
-  setConverterMode(event.target.value === 'trip');
-  if (!manualConverter) void updateDashboardQuote().catch(()=>{});
-});
-function setConverterMode(manual) {
-  manualConverter = manual;
-  try { localStorage.setItem(converterModeKey, manual ? 'manual' : 'auto'); } catch {}
-  const button = app.querySelector('[data-action="converter-mode"]');
-  if (button) button.textContent = manual ? 'Онлайн-курс' : 'Ручной курс';
+  edit = {type:'converter-settings'};
+  document.querySelector('#editor-title').textContent = 'Настройки конвертера';
+  form.innerHTML = `<div class="converter-settings">
+    ${select('Курс конвертера','converter-source',manualConverter?'trip':'online',[['online','Автоматически'],['trip','Ручной курс поездки']])}
+    <p class="meta" data-quote-detail role="status"></p>
+    <div class="actions">${button('Обновить онлайн-курс','converter-refresh','subtle')}</div>
+    <a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a>
+    <div class="converter-trip-settings">
+      <h3>Курс поездки</h3><p class="meta">${escape(rateSummary())}</p>
+      <div class="actions">${button('Изменить вручную','currency-settings','subtle')}
+        ${settings.ratesMode==='auto' ? button('Выключить авто','disable-auto-rates','subtle') : button('Включить авто','refresh-rates','subtle')}</div>
+    </div><p class="form-error" role="alert" hidden></p>
+  </div>`;
+  showEditor();
   paintConverter();
 }
+
+function paintConverter() {
+  const amount = app.querySelector('#convert-amount');
+  if (!state?.trip) return;
+  const usingQuote = !manualConverter && cachedQuote;
+  const rates = usingQuote ? cachedQuote.rates : trip().settings.rates;
+  const status = !navigator.onLine ? 'Офлайн' : manualConverter ? 'Ручной' : quoteRequest ? 'Обновляем'
+    : !usingQuote || quoteError || Date.now()-cachedQuote.fetchedAt>=quoteLifetime ? 'Сохранённый курс' : 'Автокурс';
+  if (amount) {
+    const from = app.querySelector('#convert-from').value, to = app.querySelector('#convert-to').value;
+    converterFields = { amount: amount.value, from, to };
+    const rate = rates[from] > 0 && rates[to] > 0 ? rates[from]/rates[to] : null;
+    const value = Number(amount.value);
+    const output = app.querySelector('#convert-result');
+    output.textContent = rate && amount.value !== '' && Number.isFinite(value) && value>=0 ? format.format(value*rate) : '—';
+    const rateLabel = rate ? '1 '+from+' ≈ '+rate.toLocaleString('ru-RU',{maximumSignificantDigits:5})+' '+to : 'Курс недоступен';
+    app.querySelector('#convert-rate-status').textContent = status+' · '+rateLabel;
+  }
+  if (dialog.open && edit?.type==='converter-settings') {
+    form.querySelector('[data-quote-detail]').textContent = quoteRequest ? 'Обновляем онлайн-курс…' : cachedQuote
+      ? 'Онлайн-курс получен '+quoteDate.format(cachedQuote.fetchedAt)+' · Дубай'
+      : 'Онлайн-курс пока не получен';
+    form.querySelector('[data-action="converter-refresh"]').disabled = !navigator.onLine || Boolean(quoteRequest);
+  }
+}
+form.addEventListener('change', event => {
+  if (event.target.name !== 'converter-source' || edit?.type !== 'converter-settings') return;
+  manualConverter = event.target.value === 'trip';
+  try { localStorage.setItem(converterModeKey, manualConverter ? 'manual' : 'auto'); } catch {}
+  if (!manualConverter) void updateDashboardQuote().catch(()=>{});
+  paintConverter();
+});
 function updateDashboardQuote(force = false) {
   if (!state?.trip || !navigator.onLine || (manualConverter && !force)) return Promise.resolve(null);
   const run = fetchOnlineQuote(force);
@@ -1399,7 +1413,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.5 · сборка 34',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.5 · сборка 35',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -1641,7 +1655,7 @@ function createFields(type, item) {
   if (type === 'settings') {
     const settings = trip().settings;
     if(item.currencyOnly)return `<p class="meta">Курс указывается в AED за 1 единицу валюты. Существующие операции не пересчитываются.</p>`+pair(...currencies.slice(1).map(currency=>field(`AED за 1 ${currency}`,currency,settings.rates[currency]||'','number','min="0.000001" max="1000" step="any"')));
-    if(item.limitsOnly)return field('Общий лимит, AED','budget',settings.budget||'','number','min="0" max="10000000" step="0.01"')+pair(...names.map((name,i)=>field(`Личный лимит · ${name}, AED`,'personal'+i,settings.personal?.[i]||'','number','min="0" max="10000000" step="0.01"')));
+    if(item.limitsOnly)return pair(...names.map((name,i)=>field(`Личный лимит · ${name}, AED`,'personal'+i,settings.personal?.[i]||'','number','min="0" max="10000000" step="0.01"')));
     return field('Название поездки', 'name', settings.name, 'text', 'required maxlength="80"') +
       pair(field('Начало', 'start', settings.start, 'date'), field('Конец', 'end', settings.end, 'date')) +
       pair(field('Имя первой участницы', 'name0', names[0], 'text', 'required maxlength="45"'),
@@ -2184,7 +2198,7 @@ async function saveEditor(event) {
     let update, sourcePhotoFailed = false;const newUploads=[];
     if (!unchanged(key, id, original, type)) throw new Error('Эта запись изменилась в другом окне. Откройте её заново.');
     if (type === 'settings'&&item.currencyOnly){const rates={AED:1,RUB:numeric('RUB'),USD:numeric('USD')};update=next=>{Object.assign(next.settings,{rates,ratesMode:'manual',ratesUpdatedAt:new Date().toISOString()});};}
-    else if (type === 'settings'&&item.limitsOnly){const budget=numeric('budget'),personal=[numeric('personal0'),numeric('personal1')];update=next=>{Object.assign(next.settings,{budget,personal});};}
+    else if (type === 'settings'&&item.limitsOnly){const personal=[numeric('personal0'),numeric('personal1')];update=next=>{next.settings.personal=personal;};}
     else if (type === 'settings') {
       const start = text('start');
       const end = text('end') || (start ? daysFrom(start, 3) : '');
@@ -2439,20 +2453,9 @@ async function actions(event) {
   const { action, type, id, date, mode, food } = control.dataset;
   try {
     if (action === 'remove-avatar' && ['0','1'].includes(id)) { await changeTrip(next=>{next.settings.avatars={...(next.settings.avatars||{}),[id]:''};});localStorage.removeItem(avatarKey(Number(id)));return; }
+    if (action === 'converter-settings') { openConverterSettings(); return; }
     if (action === 'converter-refresh') {
-      if (mode === 'compact') {
-        const updated = trip().settings.ratesMode === 'auto' ? await refreshRates(true) : await updateDashboardQuote(true);
-        if (updated) notify('Курс обновлён');
-        return;
-      }
-      setConverterMode(false);
-      if (await updateDashboardQuote(true)) notify('Курс обновлён');
-      return;
-    }
-    if (action === 'converter-mode') {
-      setConverterMode(!manualConverter);
-      if (manualConverter) openEditor('settings', undefined, { currencyOnly: true });
-      else void updateDashboardQuote().catch(() => {});
+      if (await updateDashboardQuote(true)) notify('Онлайн-курс обновлён');
       return;
     }
     if(action==='convert-swap'){const a=app.querySelector('#convert-from'),b=app.querySelector('#convert-to');[a.value,b.value]=[b.value,a.value];paintConverter();return;}
@@ -2591,10 +2594,10 @@ async function actions(event) {
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     }
     if(action==='display-currency'){if(currencies.includes(mode)){try{localStorage.setItem(displayCurrencyKey,mode);}catch{}render();}return;}
-    if(action==='refresh-rates'){if(!navigator.onLine)throw Error('Нет интернета. Используются сохранённые курсы.');control.disabled=true;if(await refreshRates(true))notify('Курсы обновлены · автообновление включено');return;}
+    if(action==='refresh-rates'){if(!navigator.onLine)throw Error('Нет интернета. Используются сохранённые курсы.');control.disabled=true;if(await refreshRates(true)){if(edit?.type==='converter-settings')openConverterSettings();notify('Автообновление курса поездки включено');}return;}
     if(action==='limits-settings'){openEditor('settings',undefined,{limitsOnly:true});return;}
     if(action==='currency-settings'){openEditor('settings',undefined,{currencyOnly:true});return;}
-    if(action==='disable-auto-rates'){await changeTrip(next=>{next.settings.ratesMode='manual';});notify('Автообновление выключено');return;}
+    if(action==='disable-auto-rates'){await changeTrip(next=>{next.settings.ratesMode='manual';});if(edit?.type==='converter-settings')openConverterSettings();notify('Автообновление выключено');return;}
     if(action==='check-update'){ await updateShell(); return; }
     if (action === 'settings') openEditor('settings');
     if (action === 'import') openImport(type, '', date);
@@ -2620,7 +2623,12 @@ async function actions(event) {
     }
     if (action === 'food-filter') { foodOnly = !foodOnly; render(); }
     if (action === 'expense-mode') { expenseMode = mode; render(); }
-    if (action === 'expense-view') { expenseView = mode; render(); }
+    if (action === 'expense-view') {
+      if (!['list','categories'].includes(mode) || expenseView===mode) return;
+      expenseView=mode; render();
+      if (event.detail===0) app.querySelector(`.expense-views [data-mode="${mode}"]`)?.focus({preventScroll:true});
+      return;
+    }
     if (action === 'category-person') {
       if (!['all','0','1'].includes(mode) || categoryPerson===mode) return;
       categoryPerson=mode; expandedCategory=''; render();

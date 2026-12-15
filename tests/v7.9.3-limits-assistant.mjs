@@ -18,9 +18,9 @@ const ui=new Function('format','trip','finances','displayCurrency','missingFX','
   ({format:n=>String(n)},()=>trip,finances,()=> 'RUB',x=>Object.keys(x).length>0,(_,body)=>body,()=>'',()=>'',String,(n,c)=>`${n/100} ${c}`,toFils,()=>'',()=> '',String,(n)=>`${n/100} RUB`);
 const html=ui(finances(trip,'RUB'),true);
 assert.match(html,/Личный лимит/);
-assert.equal((html.match(/<progress/g)||[]).length,trip.settings.personal.filter(cap=>cap>0).length+(trip.settings.budget>0?1:0));
+assert.equal((html.match(/<progress/g)||[]).length,trip.settings.personal.filter(cap=>cap>0).length);
 assert.doesNotMatch(html,/Прогноз/);
-assert(app.includes('${budget(finance,true)}'));assert(!app.includes('Лимиты и доли'));assert(app.includes('share: numeric(\'share\')'));assert(app.includes('class="btn subtle navigator-button"'));assert(read('public/styles.css').includes('.actions .navigator-button'));assert(app.includes("field.value = assistantText = ''"));
+assert(app.includes('${budget(finance,true,content)}'));assert(!app.includes('Лимиты и доли'));assert(app.includes('share: numeric(\'share\')'));assert(app.includes('class="btn subtle navigator-button"'));assert(read('public/styles.css').includes('.actions .navigator-button'));assert(app.includes("field.value = assistantText = ''"));
 console.log('PASS personal limits: exact financial burden, paid bookings only, no transfers/plans, exceeded/unset/missing FX, preserve historical allocation, navigator styling, composer clearing');
 const oldFetch=globalThis.fetch;const oldEnv={...process.env};let calls=0;
 try {

@@ -70,17 +70,33 @@ with sync_playwright() as pw:
  if os.environ.get('DUBAI_BUDGET_SCREENSHOT'):budget.screenshot(path=os.environ['DUBAI_BUDGET_SCREENSHOT'])
  page.evaluate("window.fixtureShow('expenses')")
  assert page.locator('.expense-stack > .panel > .section-head h2').all_text_contents()==[
-  'Взаиморасчёты','Покупки и оплаты','Расходы по категориям','Валюты и конвертер','Бюджет поездки']
+  'Взаиморасчёты','Расходы поездки','Конвертер']
  detailed=page.locator('.budget-detailed')
- assert detailed.locator('.budget-paid strong').all_text_contents()==['240 AED','60 AED']
- assert detailed.locator('.budget-overall progress').get_attribute('value')=='25000'
+ assert detailed.locator('.ledger-person').first.inner_text().startswith('Оплатила ')
+ assert detailed.locator('progress').count()==2
  assert detailed.locator('.paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[21000,9000]
- assert page.locator('.currency-panel #convert-result').count()==1
+ assert page.locator('.converter-panel #convert-result').count()==1
+ converter=page.locator('.converter-panel')
+ assert converter.locator('button').count()==2
+ assert ''.join(converter.locator('#convert-result').inner_text().split())=='2500'
+ converter.locator('[data-action="converter-settings"]').click()
+ settings=page.locator('dialog[open]')
+ assert settings.locator('select[name="converter-source"]').input_value()=='online'
+ assert settings.locator('[data-action="converter-refresh"]').count()==1
+ assert settings.locator('.rates-attribution').count()==1
+ settings.locator('select[name="converter-source"]').select_option('trip')
+ assert 'Ручной' in converter.locator('#convert-rate-status').inner_text()
+ settings.locator('#close-editor').click()
+ detailed.locator('[data-action="limits-settings"]').click()
+ assert settings.locator('input[name="budget"]').count()==0
+ assert settings.locator('input[name^="personal"]').count()==2
+ settings.locator('#close-editor').click()
+ page.locator('[data-action="expense-view"][data-mode="categories"]').click()
  cat=page.locator('.finance-categories');assert cat.locator('.category-person-bar').count()==3
  def widths(category):
   bar=cat.locator(f'[data-cat="{category}"] .category-person-bar')
   return bar.evaluate('''b=>{const r=b.getBoundingClientRect();return {w:r.width,h:r.height,parts:[...b.children].map(p=>({w:p.getBoundingClientRect().width,c:getComputedStyle(p).backgroundColor,person:p.className}))}}''')
- food=widths('Еда'); assert food['h']>=9 and len(food['parts'])==2,food
+ food=widths('Еда'); assert food['h']>=7 and len(food['parts'])==2,food
  assert abs(food['parts'][0]['w']/food['w']-.75)<.015,food
  assert abs(food['parts'][1]['w']/food['w']-.25)<.015,food
  assert food['parts'][0]['c']!=food['parts'][1]['c'],food
@@ -94,5 +110,5 @@ with sync_playwright() as pw:
  page.set_viewport_size({'width':390,'height':844})
  if os.environ.get('DUBAI_CATEGORIES_SCREENSHOT'):cat.screenshot(path=os.environ['DUBAI_CATEGORIES_SCREENSHOT'])
  assert not violations,violations;assert not errors,errors
- print('PASS server CSP in isolated DOM fixture: visible 75/25 and 100/0 category bars, matching colors, glassy budget shares 70/30 and inline limits on home, separate paid amounts and overall limit in expenses, 7 responsive widths, no JS or style CSP errors')
+ print('PASS server CSP in isolated DOM fixture: visible 75/25 and 100/0 category bars, matching colors, glassy budget shares 70/30 and inline limits on home, payer only in the list and personal limits in expenses, 7 responsive widths, no JS or style CSP errors')
  browser.close()

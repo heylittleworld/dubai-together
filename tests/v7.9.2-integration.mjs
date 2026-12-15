@@ -14,7 +14,7 @@ trip.route=[{id:randomUUID(),price:200,share:50}];
 const f0=finances(trip,'AED');assert.equal(f0.total,0);assert.equal(forecast(trip).pending.reduce((a,b)=>a+b,0),20000);
 const args={format:{format:n=>String(n)},trip:()=>trip,expenseEquivalent,finances,avatar:()=>'',displayCurrency:()=> 'AED',missingFX:a=>Object.keys(a).length>0,panel:(_,body)=>body,iconBadge:()=>'',paidBreakdown:()=>'',exchangeWarning:a=>Object.keys(a).length?'NO_RATE':'',subtotal:(v,e,a)=>Object.keys(a).length&&!v?'NO_RATE':String(v),displayMinor:v=>String(v),fils:v=>String(v),toFils:(v,r)=>v*r*100,escape:String,displayedTotal:v=>String(v),button:()=>''};
 const ui=new Function(...Object.keys(args),extract('function spendingTrack','const daysBetween')+extract('function budget(finance','// Public weather')+'\nreturn {budget};')(...Object.values(args));
-assert.match(ui.budget(f0,true),/Осталось <strong>100000/);
+assert.match(ui.budget(f0,true),/Осталось <strong>50000/);
 assert(!ui.budget(f0).includes('Общий лимит'));
 assert(!ui.budget(f0).includes('Прогноз на поездку'));assert(!ui.budget(f0,true).includes('Ещё запланировано'));
 trip.expenses=[record('Отель',21000,'RUB',0),record('Еда',100,'AED',1)];

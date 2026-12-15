@@ -48,11 +48,12 @@ with sync_playwright() as pw:
  page.evaluate("window.fixtureShow('expenses')")
  limits=page.locator('.budget-detailed')
  assert limits.count()==1 and limits.locator('.budget-person progress').count()==2
- assert limits.locator('.budget-paid strong').all_text_contents()==['934,5 AED','100 AED']
- assert limits.locator('.budget-overall progress').count()==1
+ assert limits.locator('.ledger-person').first.inner_text().startswith('Оплатила ')
+ assert limits.locator('progress').count()==2
  limits.scroll_into_view_if_needed()
  if os.environ.get('DUBAI_LIMITS_SCREENSHOT'): limits.screenshot(path=os.environ['DUBAI_LIMITS_SCREENSHOT'])
- limits.get_by_role('button',name='Настроить').click()
+ limits.get_by_role('button',name='Настроить личные лимиты').click()
+ assert page.locator('input[name="budget"]').count()==0
  assert page.locator('input[name="personal0"]').input_value()=='450'
  assert page.locator('input[name="personal1"]').input_value()=='2000'
  page.locator('#close-editor').click()
@@ -75,16 +76,17 @@ with sync_playwright() as pw:
   assert dims['scroll']<=dims['w']+1,dims;assert dims['gap']>=9,dims
   print('PASS mobile width and filter gap',w,dims,flush=True)
  page.set_viewport_size({'width':390,'height':844})
+ page.locator('[data-action="expense-view"][data-mode="categories"]').click()
  cat=page.locator('.finance-categories');assert cat.count()==1
  assert cat.locator('.donut-seg').count()==2
  assert cat.locator('.category-person-bar').count()==2
- assert cat.locator('.category-person-bar').evaluate_all('''bars=>bars.every(b=>{const parts=[...b.children];return b.getBoundingClientRect().height>=9&&parts.length===2&&parts.every(p=>p.getBoundingClientRect().width>0&&getComputedStyle(p).backgroundColor!=='rgba(0, 0, 0, 0)')&&Math.abs(parts.reduce((w,p)=>w+p.getBoundingClientRect().width,0)-b.getBoundingClientRect().width)<1})''')
+ assert cat.locator('.category-person-bar').evaluate_all('''bars=>bars.every(b=>{const parts=[...b.children];return b.getBoundingClientRect().height>=7&&parts.length===2&&parts.every(p=>p.getBoundingClientRect().width>0&&getComputedStyle(p).backgroundColor!=='rgba(0, 0, 0, 0)')&&Math.abs(parts.reduce((w,p)=>w+p.getBoundingClientRect().width,0)-b.getBoundingClientRect().width)<1})''')
  for person in ['0','1']:
-  cat.locator(f'[data-action="category-person"][data-mode="{person}"]').click()
-  assert cat.locator(f'[data-action="category-person"][data-mode="{person}"]').get_attribute('aria-pressed')=='true'
+  page.locator(f'[data-action="category-person"][data-mode="{person}"]').click()
+  assert page.locator(f'[data-action="category-person"][data-mode="{person}"]').get_attribute('aria-pressed')=='true'
   assert cat.locator('.category-row').count()==2, 'both shared categories belong to both participants'
   assert cat.locator('.category-person-bar').count()==0
-  assert cat.locator('.donut-label').inner_text()==['Dashaa','Mashaa'][int(person)]
+  assert ['Dashaa','Mashaa'][int(person)] in cat.locator('.category-donut').get_attribute('aria-label')
   segment=cat.locator('.donut-seg[data-cat="Еда"]');segment.scroll_into_view_if_needed()
   point=segment.evaluate("""e=>{const dash=parseFloat(e.getAttribute('stroke-dasharray')),start=-parseFloat(e.getAttribute('stroke-dashoffset'));const p=e.getPointAtLength(start+dash/2).matrixTransform(e.getScreenCTM());return {x:p.x,y:p.y};}""")
   page.touchscreen.tap(point['x'],point['y'])
@@ -94,7 +96,7 @@ with sync_playwright() as pw:
   cat.locator('.category-row[data-cat="Еда"]').click();assert cat.locator('.category-items').count()==0
   cat.locator('.donut-seg[data-cat="Еда"]').press('Enter');assert cat.locator('.category-items').count()==1
   cat.locator('.category-row[data-cat="Еда"]').click()
- cat.locator('[data-action="category-person"][data-mode="all"]').click()
+ page.locator('[data-action="category-person"][data-mode="all"]').click()
  assert cat.locator('.category-person-bar').count()==2
  cat.locator('.category-row[data-cat="Проживание"]').click();assert cat.locator('.category-items').count()==1
  for w in [320,375,390,430,768,1024,1440]:
