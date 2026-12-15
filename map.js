@@ -50,7 +50,7 @@ function loadLibrary(){
   if(window.L?.map)return Promise.resolve(window.L);
   if(loading)return loading;
   // CSS first: a partial script load must not leave the map unstyled on retry.
-  loading=(async()=>{for(const kind of ['css','js']){const file='leaflet.'+kind;try{await loadAsset(kind,new URL('./vendor/'+file,import.meta.url).href);}catch{await loadAsset(kind,'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/'+file);}}if(!window.L?.map)throw Error('Leaflet API недоступен');return window.L;})().catch(e=>{loading=null;throw e;});return loading;
+  loading=(async()=>{for(const kind of ['css','js']){const file='leaflet.'+kind;await loadAsset(kind,new URL('./vendor/'+file,import.meta.url).href);}if(!window.L?.map)throw Error('Leaflet API недоступен');return window.L;})().catch(e=>{loading=null;throw e;});return loading;
 }
 const ll=p=>[p.lat,p.lng];
 const point=p=>({lat:p.lat,lng:((p.lng+180)%360+360)%360-180});

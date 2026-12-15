@@ -24,107 +24,177 @@ export const initialTrip = {
   expenses: [], transfers: [], route: [], bookings: [], wish: [],
 };
 
+function decimal(value) {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value).trim().replace(/^\./,'0.'));
+  if (!match || !Number.isFinite(Number(value))) return null;
+  const [, whole, fraction = '', exponent = '0'] = match;
+  const places = fraction.length - Number(exponent);
+  if (Math.abs(places) > 400) return null;
+  return [BigInt(whole + fraction) * 10n ** BigInt(Math.max(-places,0)), 10n ** BigInt(Math.max(places,0))];
+}
+
+function rounded(numerator, divisor) {
+  const result = Number((numerator * 2n + divisor) / (divisor * 2n));
+  return Number.isSafeInteger(result) ? result : null;
+}
+
 export function toFils(amount, rate) {
-  return Math.round((Number(amount) * Number(rate) + Number.EPSILON) * 100);
+  const a = decimal(amount), r = decimal(rate);
+  return a && r?.[0] ? rounded(a[0] * r[0] * 100n, a[1] * r[1]) : null;
 }
 
 export function allExpenses(trip) {
   return [...trip.expenses, ...trip.bookings.filter(item => item.paid && item.amount > 0)];
 }
 
-export const minor = amount => Math.round(Number(amount) * 100);
+export const minor = amount => toFils(amount, 1);
 
 function firstShare(total, share) {
   // Shares are entered in hundredths of one percent. The second share gets the remainder.
-  return Math.floor((total * Math.round(share * 100) + 5000) / 10000);
+  return Math.floor((total * minor(share ?? 50) + 5000) / 10000);
+}
+
+// Keep twelve decimal places of a minor unit until a display total is finalized.
+const displayScale = 1_000_000_000_000n;
+// Expenses plus bookings can contribute up to 2,000 entries to one display total.
+const maxDisplayEntry = BigInt(Number.MAX_SAFE_INTEGER) * displayScale / 2000n;
+function expenseScaled(item, currency, rates) {
+  const amount = minor(item.amount);
+  if (amount === null) return null;
+  if (item.currency === currency || amount === 0) return BigInt(amount) * displayScale;
+  const historic = decimal(item.rate), current = decimal(rates?.[currency]);
+  if (!historic?.[0] || !current?.[0]) return null;
+  const scaled = BigInt(amount) * historic[0] * current[1] * displayScale / (historic[1] * current[0]);
+  return scaled <= maxDisplayEntry ? scaled : null;
+}
+
+function displayParts(values) {
+  const result = values.map(value=>Number(value / displayScale));
+  const order = values.map((value,i)=>({i,rest:value % displayScale}))
+    .sort((a,b)=>a.rest===b.rest ? a.i-b.i : a.rest>b.rest ? -1 : 1);
+  const target = rounded(values.reduce((sum,value)=>sum+value,0n),displayScale);
+  for (let i=0, left=target-result.reduce((sum,value)=>sum+value,0); i<left; i++) result[order[i].i]++;
+  return result;
 }
 
 export function expenseEquivalent(item, currency, rates) {
-  return item.currency === currency ? minor(item.amount) : minor(item.amount) * item.rate / rates[currency];
+  const scaled = expenseScaled(item,currency,rates);
+  return scaled === null ? null : rounded(scaled,displayScale);
+}
+
+export function expenseTotals(items, currency, rates) {
+  const unconverted = {};
+  let sum = 0n, estimated = false;
+  for (const item of items) {
+    const value = expenseScaled(item, currency, rates);
+    if (value === null) unconverted[item.currency] = (unconverted[item.currency] || 0) + minor(item.amount);
+    else { sum += value; estimated ||= item.currency !== currency && item.amount > 0; }
+  }
+  return {total:rounded(sum,displayScale), estimated, unconverted};
 }
 
 export function finances(trip, currency = 'AED') {
-  const paid = [0, 0];
-  const shares = [0, 0];
+  const paid = [0n, 0n];
+  const shares = [0n, 0n];
   const byCategory = {};
   const estimatedCategories = {};
   const estimatedPaid = [false,false];
   const estimatedShares = [false,false];
   const debts = Object.fromEntries(currencies.map(code => [code, 0]));
-  const legacyUnapplied = {};
+  const legacyUnapplied = {}, unconverted = {};
   const rates = trip.settings.rates;
   const expenses = allExpenses(trip);
   for (const item of expenses) {
     const total = minor(item.amount);
     const first = firstShare(total, item.share);
     debts[item.currency] += (item.payer === 0 ? total : 0) - first;
-    const displayed = expenseEquivalent(item, currency, rates);
+    const displayed = expenseScaled(item, currency, rates);
+    if (displayed === null) {
+      unconverted[item.currency] = (unconverted[item.currency] || 0) + total;
+      continue;
+    }
     paid[item.payer] += displayed;
     if (item.currency === currency) {
-      shares[0] += first;
-      shares[1] += total - first;
+      shares[0] += BigInt(first) * displayScale;
+      shares[1] += BigInt(total - first) * displayScale;
     } else {
-      shares[0] += displayed * first / total;
-      shares[1] += displayed * (total - first) / total;
+      const convertedFirst = displayed * BigInt(first) / BigInt(total);
+      shares[0] += convertedFirst;
+      shares[1] += displayed - convertedFirst;
       estimatedCategories[item.category] = true;
       estimatedPaid[item.payer] = true;
       estimatedShares[0] ||= first > 0;
       estimatedShares[1] ||= total > first;
     }
-    byCategory[item.category] = (byCategory[item.category] || 0) + displayed;
+    byCategory[item.category] = (byCategory[item.category] || 0n) + displayed;
+  }
+  const datedExpenses = expenses.slice().sort((a,b)=>(a.paidDate || a.date).localeCompare(b.paidDate || b.date));
+  const historical = Object.fromEntries(currencies.map(code=>[code,0]));
+  let index = 0;
+  for (const item of trip.transfers.filter(item => !item.allocations)
+    .sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
+    while (index < datedExpenses.length && (datedExpenses[index].paidDate || datedExpenses[index].date) <= item.date) {
+      const row = datedExpenses[index++];
+      const total = minor(row.amount);
+      historical[row.currency] += (row.payer === 0 ? total : 0) - firstShare(total,row.share);
+    }
+    const sign = item.payer === 0 ? 1 : -1;
+    const amount = minor(item.amount);
+    // Later expenses and explicitly allocated transfers cannot make an old allocation unambiguous.
+    const possible = currencies.filter(code => -sign * historical[code] > 0);
+    const applied = possible.length === 1 && possible[0] === item.currency
+      ? Math.min(amount, -sign * historical[item.currency]) : 0;
+    historical[item.currency] += sign * applied;
+    debts[item.currency] += sign * applied;
+    if (applied < amount) legacyUnapplied[item.id] = amount - applied;
   }
   for (const item of trip.transfers) {
     const sign = item.payer === 0 ? 1 : -1;
     for (const part of item.allocations || []) debts[part.currency] += sign * part.debtMinor;
   }
-  for (const item of trip.transfers.filter(item => !item.allocations)
-    .sort((a,b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
-    const sign = item.payer === 0 ? 1 : -1;
-    const amount = minor(item.amount);
-    // Older transfers never specified a target currency. Match only a same-currency debt.
-    const possible = currencies.filter(code => -sign * debts[code] > 0);
-    const applied = possible.length === 1 && possible[0] === item.currency
-      ? Math.min(amount, Math.max(0, -sign * debts[item.currency])) : 0;
-    debts[item.currency] += sign * applied;
-    if (applied < amount) legacyUnapplied[item.id] = amount - applied;
-  }
-  return { paid, shares, debts, total: paid[0] + paid[1], byCategory, legacyUnapplied,
+  const categoryNames = Object.keys(byCategory);
+  const categoryTotals = displayParts(Object.values(byCategory));
+  return { paid:displayParts(paid), shares:displayParts(shares), debts, total:rounded(paid[0]+paid[1],displayScale),
+    byCategory:Object.fromEntries(categoryNames.map((name,i)=>[name,categoryTotals[i]])), legacyUnapplied,
     estimatedCategories, estimatedPaid, estimatedShares,
-    estimated: expenses.some(item => item.currency !== currency) };
+    estimated: Object.keys(estimatedCategories).length > 0, unconverted };
 }
 
 export function forecast(trip, currency = 'AED') {
   const recorded = new Set(trip.expenses.map(item => item.routeId).filter(Boolean));
   const route = trip.route.filter(item => !recorded.has(item.id));
   const bookings = trip.bookings.filter(item => !item.paid);
-  const pending = [0, 0];
+  const pending = [0n, 0n], unconverted = {};
+  let estimated = false;
   const add = (item, share) => {
     const total = minor(item.amount);
     if (!total) return;
+    const displayed = expenseScaled(item, currency, trip.settings.rates);
+    if (displayed === null) {
+      unconverted[item.currency] = (unconverted[item.currency] || 0) + total;
+      return;
+    }
     const first = firstShare(total, share);
-    const displayed = expenseEquivalent(item, currency, trip.settings.rates);
-    pending[0] += displayed * first / total;
-    pending[1] += displayed * (total - first) / total;
+    const convertedFirst = displayed * BigInt(first) / BigInt(total);
+    pending[0] += convertedFirst;
+    pending[1] += displayed - convertedFirst;
+    estimated ||= item.currency !== currency;
   };
-  for (const item of route) if (item.price != null) add({amount:item.price, currency:'AED', rate:1}, item.share ?? 50);
+  for (const item of route) if (item.price != null) add({amount:item.price, currency:'AED', rate:1}, item.share);
   for (const item of bookings) if (item.amount > 0) add(item, item.share);
-  return { pending, estimated: route.some(item => item.price > 0 && currency !== 'AED')
-    || bookings.some(item => item.amount > 0 && item.currency !== currency),
+  return { pending:displayParts(pending), estimated, unconverted,
     unknown: route.filter(item => item.price == null).length
       + bookings.filter(item => item.amount === 0 && !item.free).length };
 }
 
 // Calculate one rounded minor-unit conversion with the exact decimal string of the agreed rate.
 export function settlementMinor(amount, rate, reverse = false) {
-  const [decimal, exponent = '0'] = String(rate).toLowerCase().split('e');
-  const [whole, fraction = ''] = decimal.split('.');
-  let numerator = BigInt(whole + fraction);
-  const places = fraction.length - Number(exponent);
-  const denominator = 10n ** BigInt(Math.max(0, places));
-  if (places < 0) numerator *= 10n ** BigInt(-places);
-  const [factor, divisor] = reverse ? [denominator, numerator] : [numerator, denominator];
-  return Number((BigInt(amount) * factor * 2n + divisor) / (divisor * 2n));
+  const ratio = decimal(rate);
+  if (!Number.isSafeInteger(amount) || amount < 0 || !ratio?.[0]) return null;
+  const [factor, divisor] = reverse ? [ratio[1],ratio[0]] : ratio;
+  return rounded(BigInt(amount) * factor, divisor);
 }
+
 
 const str = (v, max = 250) => typeof v === 'string' && v.length <= max;
 const number = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
@@ -156,7 +226,7 @@ const allocations = v => v.allocations === undefined || Array.isArray(v.allocati
       : part.full ? settlementMinor(part.debtMinor, part.rate) === part.paidMinor
         : settlementMinor(part.paidMinor, part.rate, true) === part.debtMinor))
   && v.allocations.reduce((sum, part) => sum + part.paidMinor, 0) === minor(v.amount);
-const split = v => person(v.payer) && number(v.share, 0, 100) && categories.includes(v.category);
+const split = (v, legacy = false) => person(v.payer) && (legacy && v.share === undefined || number(v.share, 0, 100)) && categories.includes(v.category);
 const files = v => Array.isArray(v) && v.length <= 6 && v.every(f => f && id(f.id) && str(f.name));
 const location = point => point === undefined || point && number(point.lat, -85.051128, 85.051128) && number(point.lng, -180, 180);
 const estimate = v => v === null || number(v, 0, 1_000_000);
@@ -190,6 +260,35 @@ export function foreignReviewChanged(before, after, slot) {
   });
 }
 
+export function validTransferChanges(before, after) {
+  const old = new Map(before.transfers.map(item=>[item.id,item]));
+  const stable = [], changed = [];
+  for (const item of after.transfers) {
+    if (!item.allocations) { stable.push(item); continue; }
+    const prior = old.get(item.id);
+    const replace = [], keep = [];
+    for (const part of item.allocations) {
+      const earlier = prior?.allocations?.find(entry=>entry.currency===part.currency);
+      const same = earlier && item.payer===prior.payer && item.currency===prior.currency
+        && ['rate','paidMinor','debtMinor','full'].every(key=>earlier[key]===part[key]);
+      (same ? keep : replace).push(part);
+    }
+    stable.push({...item,allocations:keep});
+    if (replace.length) changed.push({...item,allocations:replace});
+  }
+  if (!changed.length) return true;
+  const {debts} = finances({...after,transfers:stable});
+  for (const item of changed) {
+    const sign = item.payer === 0 ? 1 : -1;
+    for (const part of item.allocations) {
+      const limit = -sign * debts[part.currency];
+      if (part.debtMinor > limit || (part.full ? part.debtMinor !== limit : part.debtMinor === limit)) return false;
+      debts[part.currency] += sign * part.debtMinor;
+    }
+  }
+  return true;
+}
+
 export function validTrip(trip) {
   const s = trip?.settings;
   return !!s && str(s.name, 80) && !!s.name.trim() && date(s.start) && date(s.end)
@@ -210,7 +309,7 @@ export function validTrip(trip) {
       && date(v.end) && (!v.date || !v.end || v.date <= v.end) && time(v.time) && (v.endTime === undefined || time(v.endTime))
       && str(v.address) && str(v.reference) && url(v.link) && (v.mapUrl === undefined || url(v.mapUrl)) && str(v.luggage)
       && typeof v.paid === 'boolean' && (v.paidDate === undefined || date(v.paidDate))
-      && (v.free === undefined || typeof v.free === 'boolean') && split(v)
+      && (v.free === undefined || typeof v.free === 'boolean') && split(v,true)
       && (v.amount !== 0 ? !v.free && money(v) : (!v.paid || v.free) && currencies.includes(v.currency) && v.rate === 1))
     && rows(trip.wish, v => str(v.address) && url(v.link) && estimate(v.price) && source(v)
       && (v.area === undefined || str(v.area, 80)) && (v.food === undefined || typeof v.food === 'boolean') && (v.category === undefined || validPlaceCategory(v.category)) && reviews(v.reviews));

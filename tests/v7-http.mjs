@@ -22,6 +22,23 @@ try {
  assert.equal((await request('/api/trip','GET',undefined,owner.cookie)).data.trip.settings.checklist[id].done,true);
  assert.equal((await request('/api/trip','PUT',{rev:owner.data.rev,trip},owner.cookie)).status,409);
  const invalid=structuredClone(saved2.data.trip);invalid.settings.avatars[0]='javascript:alert(1)';assert.equal((await request('/api/trip','PUT',{rev:saved2.data.rev,trip:invalid},owner.cookie)).status,400);
+ const badAttachment=await fetch(origin+'/api/attachments',{method:'POST',headers:{Cookie:owner.cookie,'X-Dubai-Request':'1','Content-Type':'image/png'},body:'<script>invalid fixture</script>'});
+ assert.equal(badAttachment.status,415);
+ const badOcr=await fetch(origin+'/api/recognize',{method:'POST',headers:{Cookie:owner.cookie,'X-Dubai-Request':'1','Content-Type':'application/pdf'},body:'wrong format'});
+ assert.equal(badOcr.status,415);
+ const latest=(await request('/api/trip','GET',undefined,owner.cookie)).data;
+ const ledger=structuredClone(latest.trip);
+ ledger.expenses.push({id:randomUUID(),title:'Fixture',date:'2026-12-18',note:'',files:[],amount:100,currency:'AED',rate:1,payer:0,share:50,category:'Еда'});
+ const savedLedger=await request('/api/trip','PUT',{rev:latest.rev,trip:ledger},owner.cookie);
+ assert.equal(savedLedger.status,200);
+ const newTransfer={id:randomUUID(),title:'Partial',date:'2026-12-18',note:'',files:[],amount:30,currency:'AED',rate:1,payer:1,
+   allocations:[{currency:'AED',debtMinor:3000,paidMinor:3000,rate:1,full:false}]};
+ ledger.transfers=[newTransfer];
+ assert.equal((await request('/api/trip','PUT',{rev:savedLedger.data.rev,trip:ledger},guest.cookie)).status,200);
+ const current=(await request('/api/trip','GET',undefined,owner.cookie)).data;
+ current.trip.transfers.push({...newTransfer,id:randomUUID()});
+ assert.equal((await request('/api/trip','PUT',{rev:current.rev,trip:current.trip},owner.cookie)).status,422);
+ assert.equal((await request('/api/trip','GET',undefined,owner.cookie)).data.trip.transfers.length,1);
  const html=await (await fetch(origin+'/')).text();assert(html.includes('global-search-button'));
  const script=await (await fetch(origin+'/app.mjs')).text();assert(script.includes('function openGlobalSearch'));assert(script.includes('map-world'));
  console.log('PASS local HTTP: two authenticated accounts, shared avatar/checklist persistence, stale update rejection, invalid avatar rejection, new static assets');

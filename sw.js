@@ -1,17 +1,20 @@
 const scope = self.registration.scope;
 const prefix = 'dubai-together-shell-' + new URL(scope).pathname + '-';
-const CACHE = prefix + 'v26';
+const CACHE = prefix + 'v27';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './model.js', './import.js', './config.js', './map.js', './assistant-input.js',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './dubai-skyline.webp']
   .map(path => new URL(path, scope).href);
 
 const MAP_ASSETS = ['./vendor/leaflet.js','./vendor/leaflet.css'].map(path=>new URL(path,scope).href);
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(async cache=>{await cache.addAll(SHELL.map(url=>new Request(url,{cache:'reload'})));await Promise.all(MAP_ASSETS.map(url=>cache.add(new Request(url,{cache:'reload'})).catch(()=>{})));}).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(async cache=>{await cache.addAll(SHELL.map(url=>new Request(url,{cache:'reload'})));await Promise.all(MAP_ASSETS.map(url=>cache.add(new Request(url,{cache:'reload'})).catch(()=>{})));}));
+});
+self.addEventListener('message', event => {
+  if (event.data?.type === 'activate-shell') event.waitUntil(self.skipWaiting());
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
-    .filter(key => (key.startsWith(prefix) || (new URL(scope).pathname === '/' && /^dubai-together-shell-v\d+$/.test(key))) && key !== CACHE)
+    .filter(key => (key.startsWith(prefix) || (new URL(scope).pathname === '/' && /^dubai-together-shell-v\d+$/.test(key))) && key !== CACHE && key !== prefix + 'v26')
     .map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', event => {

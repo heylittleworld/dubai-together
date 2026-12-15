@@ -13,6 +13,17 @@ const edited=structuredClone(mine), edited2=structuredClone(mine);edited.expense
 const removed=structuredClone(mine);removed.expenses=[];assert(mergeTrips(mine,removed,edited).conflicts.length);assert.equal(mergeTrips(mine,removed,mine).trip.expenses.length,0);
 const p=structuredClone(base);p.wish.push({id:'00000000-0000-4000-8000-000000000003',title:'Cafe',date:'',note:'',files:[],address:'',link:'',price:null,reviews:[null,null]});
 const p1=structuredClone(p),p2=structuredClone(p);p1.wish[0].reviews[0]={verdict:'Стоит того',rating:5,comment:''};p2.wish[0].reviews[1]={verdict:'Стоит того',rating:4,comment:''};m=mergeTrips(p,p1,p2);assert.equal(m.conflicts.length,0);assert.equal(m.trip.wish[0].reviews[1].rating,4);
+const preferServer=mergeTrips(mine,edited,{...edited2,expenses:[...edited2.expenses,b]},'server');
+assert.equal(preferServer.conflicts.length,1);
+assert.deepEqual(preferServer.trip.expenses.map(x=>x.amount),[30,10]);
+const keepLocalAddition=mergeTrips(mine,{...edited,expenses:[...edited.expenses,b]},edited2,'server');
+assert.deepEqual(keepLocalAddition.trip.expenses.map(x=>x.amount),[30,10]);
+const visit=(id,date)=>({id,date,title:'Visit',note:'',files:[],time:'12:00',address:'',link:'',price:null,travel:'',done:false,wishId:p.wish[0].id});
+const routeOne={...p,route:[visit('00000000-0000-4000-8000-000000000004','2026-12-18')]};
+const routeTwo={...p,route:[visit('00000000-0000-4000-8000-000000000005','2026-12-19')]};
+assert.equal(mergeTrips(p,routeOne,routeTwo).conflicts.length,0);
+routeTwo.route[0].date='2026-12-18';
+assert(mergeTrips(p,routeOne,routeTwo).conflicts.length);
 // Mock network/storage, exercise actual sync routine and persistence across failed requests.
 let remote={slot:0,rev:2,trip:theirs,joined:true};let fail=true;let writesCount=0;
 api=async(path,method,payload)=>{if(fail)throw new TypeError('network');if(method==='PUT'){assert.equal(payload.rev,remote.rev);remote={...remote,rev:remote.rev+1,trip:structuredClone(payload.trip)};writesCount++;}return structuredClone(remote);};

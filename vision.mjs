@@ -2,6 +2,24 @@ const failure = (status, message) => Object.assign(new Error(message), { status 
 const recent = new Map();
 const running = new Set();
 
+export function validFileSignature(contents, mime) {
+  const starts = signature => contents.subarray(0,signature.length).equals(Buffer.from(signature));
+  switch (mime) {
+    case 'application/pdf': return starts('%PDF-');
+    case 'image/png': return starts([137,80,78,71,13,10,26,10]);
+    case 'image/jpeg': return starts([255,216,255]);
+    case 'image/webp': return starts('RIFF') && contents.toString('ascii',8,12)==='WEBP';
+    case 'image/heic':
+    case 'image/heif': {
+      if (contents.length<16 || contents.toString('ascii',4,8)!=='ftyp') return false;
+      const end=Math.min(contents.readUInt32BE(0),contents.length,128);
+      for (let i=8; i+4<=end; i+=4) if (i!==12 && /^(?:hei[cfmxs]|hev[cmxs]|mif1|msf1)$/.test(contents.toString('ascii',i,i+4))) return true;
+      return false;
+    }
+    default: return false;
+  }
+}
+
 export async function recognizeImage(contents, mimeType, slot) {
   const key = process.env.YANDEX_VISION_API_KEY;
   const folder = process.env.YANDEX_VISION_FOLDER_ID;

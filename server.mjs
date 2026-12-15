@@ -5,8 +5,8 @@ import { randomBytes, randomUUID, createHash, scryptSync, timingSafeEqual } from
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { initialTrip, validTrip, fileIds, foreignReviewChanged } from './public/model.mjs';
-import { recognizeImage } from './vision.mjs';
+import { initialTrip, validTrip, validTransferChanges, fileIds, foreignReviewChanged } from './public/model.mjs';
+import { recognizeImage, validFileSignature } from './vision.mjs';
 import { makeDraft } from './assistant-ai.mjs';
 
 const dataDirectory = process.env.DUBAI_DATA_DIR || join(import.meta.dirname, 'local-data');
@@ -154,7 +154,7 @@ async function auth(req, res, action) {
 async function request(req, res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: blob: https://tile.openstreetmap.org https://tile.openstreetmap.de https://tile.tracestrack.com https://upload.wikimedia.org https://thumb.wikimedia.org https://cdn.jsdelivr.net; connect-src 'self' https://api.open-meteo.com https://open.er-api.com https://upload.wikimedia.org https://thumb.wikimedia.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org https://tile.openstreetmap.de https://tile.tracestrack.com https://upload.wikimedia.org https://thumb.wikimedia.org; connect-src 'self' https://api.open-meteo.com https://open.er-api.com https://upload.wikimedia.org https://thumb.wikimedia.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const authority = req.headers.host?.toLowerCase() || '';
   if (!localAuthority.test(authority) && authority !== publicHost) {
     throw problem(403, 'Этот адрес не настроен для поездки.');
@@ -200,6 +200,7 @@ async function request(req, res) {
     }
     const image = await body(req, 7 * 1024 * 1024);
     if (!image.length) throw problem(400, 'Выберите скриншот.');
+    if (!validFileSignature(image,mimeType)) throw problem(415, 'Содержимое файла не соответствует формату.');
     return send(res, 200, { text: await recognizeImage(image, mimeType, user.slot) });
   }
   if (path === '/api/trip' && method === 'PUT') {
@@ -208,6 +209,7 @@ async function request(req, res) {
     const row = tripRow();
     if (row.rev !== rev) return send(res, 409, { ...current(user.slot, row), error: 'Другая участница сохранила изменения. Проверьте обновлённые данные.' });
     if (foreignReviewChanged(JSON.parse(row.data), trip, user.slot)) throw problem(403, 'Можно редактировать только своё мнение.');
+    if (!validTransferChanges(JSON.parse(row.data),trip)) throw problem(422, 'Конфликт: изменился остаток задолженности. Проверь перевод.');
     const attachmentExists = db.prepare('SELECT 1 FROM attachments WHERE id = ?');
     if (fileIds(trip).some(id => !attachmentExists.get(id))) throw problem(400, 'Вложение не найдено.');
     const updated = db.prepare('UPDATE trip SET rev = rev + 1, data = ? WHERE id = 1 AND rev = ?').run(JSON.stringify(trip), rev);
@@ -222,6 +224,7 @@ async function request(req, res) {
     catch { throw problem(400, 'Некорректное имя файла.'); }
     const contents = await body(req, 8 * 1024 * 1024);
     if (!contents.length) throw problem(400, 'Файл пуст.');
+    if (!validFileSignature(contents,mime)) throw problem(415, 'Содержимое файла не соответствует формату.');
     const id = randomUUID();
     name ||= 'Вложение' + fileTypes.get(mime);
     db.prepare('INSERT INTO attachments VALUES (?, ?, ?, ?)').run(id, name, mime, contents);

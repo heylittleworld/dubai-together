@@ -1,7 +1,7 @@
 import { searchPlaces } from '../smart-search.mjs';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
-import { initialTrip, validTrip, fileIds, foreignReviewChanged } from '../public/model.mjs';
-import { recognizeImage } from '../vision.mjs';
+import { initialTrip, validTrip, validTransferChanges, fileIds, foreignReviewChanged } from '../public/model.mjs';
+import { recognizeImage, validFileSignature } from '../vision.mjs';
 import { assistantConfigured, makeDraft } from '../assistant-ai.mjs';
 import { filesExist, pruneLimits, readFile, readState, saveFile, takeLimit, takePlaceLimit, writeState } from './supabase.mjs';
 
@@ -142,6 +142,7 @@ async function routeRequest(event, headers, method) {
       const { state: next, version } = await snapshot();
       const user = requireSession(next, key);
       if (next.rev !== rev) return json({ ...expose(next, user.slot), error: stale }, 409);
+      if (!validTransferChanges(next.trip,trip)) throw failure(422, 'Конфликт: изменился остаток задолженности. Проверь перевод.');
       if (foreignReviewChanged(next.trip, trip, user.slot)) throw failure(403, 'Можно редактировать только своё мнение.');
       next.trip = trip;
       next.rev++;
@@ -154,6 +155,7 @@ async function routeRequest(event, headers, method) {
     if (!imageTypes.includes(mime)) throw failure(415, 'Для распознавания нужен PNG, JPG или одностраничный PDF.');
     const contents = requestBody(event, 2 * 1024 * 1024);
     if (!contents.length) throw failure(400, 'Выберите файл.');
+    if (!validFileSignature(contents,mime)) throw failure(415, 'Содержимое файла не соответствует формату.');
     if (!await takeLimit('ocr:' + active.slot, 12, 3600)) throw failure(429, 'Лимит распознавания. Попробуйте позже или вставьте текст.');
     return json({ text: await recognizeImage(contents, mime, active.slot) });
   }
@@ -162,6 +164,7 @@ async function routeRequest(event, headers, method) {
     if (!allowedTypes.has(mime)) throw failure(415, 'Выберите PDF, JPG, PNG, WebP или HEIC.');
     const contents = requestBody(event, 2 * 1024 * 1024);
     if (!contents.length) throw failure(400, 'Файл пуст.');
+    if (!validFileSignature(contents,mime)) throw failure(415, 'Содержимое файла не соответствует формату.');
     let name;
     try { name = decodeURIComponent(headers['x-file-name'] || '').slice(0, 200); }
     catch { throw failure(400, 'Некорректное имя файла.'); }
@@ -183,7 +186,7 @@ export async function handle(event) {
   const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]));
   const allowedOrigin = process.env.DUBAI_APP_ORIGIN;
   const originOK = allowedOrigin && headers.origin === allowedOrigin;
-  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.8', 'X-Dubai-Build': '26' };
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.8', 'X-Dubai-Build': '27' };
   if (originOK) baseHeaders['Access-Control-Allow-Origin'] = allowedOrigin;
   try {
     if (!originOK) throw failure(403, 'Адрес приложения не разрешён.');

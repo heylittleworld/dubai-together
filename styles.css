@@ -1,13 +1,5 @@
 :root {
   color-scheme: light;
-  --paper: #f6f2e9;
-  --surface: #fffcf6;
-  --ink: #263126;
-  --muted: #535b4e;
-  --olive: #344a36;
-  --line: #ded8ca;
-  --sage: #e6eadb;
-  --sand: #eadcc4;
   font: 16px/1.48 system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
@@ -140,13 +132,6 @@ dialog::backdrop { background: #1d271cb0; }
 }
 
 :root {
-  --paper: #eff3ef;
-  --surface: #ffffffb8;
-  --ink: #1c302c;
-  --muted: #4a605b;
-  --olive: #286750;
-  --line: #cbd9d1;
-  --sage: #e6f0e8;
   --sand: #ecdbc4;
   --lift: 0 16px 40px #29463c12, inset 0 1px 0 #fff;
 }
@@ -350,11 +335,6 @@ main { padding-bottom: max(115px, calc(102px + env(safe-area-inset-bottom))); }
 }
 
 :root {
-  --paper: #e9e9fa;
-  --ink: #232239;
-  --muted: #58566c;
-  --olive: #4e398f;
-  --line: #c4c0df;
   --glass: #ffffff9e;
   --glass-dense: #f7f5ffe8;
   --glass-edge: #fff;
@@ -462,29 +442,11 @@ input, textarea, select { background: #fffaffdf; border-color: #c4b8db; }
 
 /* Together Club */
 :root {
-  --paper: #faf8fc;
-  --surface: #fffcff;
-  --ink: #302442;
-  --muted: #62566f;
-  --accent: #8064b5;
-  --olive: #664399;
-  --line: #e9dff0;
   --sage: #eee6f8;
-  --lilac: #e7ddf8;
-  --pink: #f5d6e4;
-  --peach: #f8e2cd;
-  --mint: #dcebdd;
-  --blue: #ddeaf6;
-  --yellow: #f7eac5;
-  --radius-card: 22px;
   --radius-control: 16px;
-  --glass-solid: #fcf8ff;
-  --glass-tint: #fbf7fdd5;
-  --glass-depth: 0 7px 22px #44276020, inset 0 1px 0 #ffffffcf;
   --blur-control: blur(18px) saturate(145%);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
-  --accent-fill: radial-gradient(ellipse at 18% 0%, #fff5 0, transparent 56%), linear-gradient(155deg, #965fca, #583786);
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 body { background: radial-gradient(ellipse at 80% 6%, #f0def3, transparent 55vh),
@@ -685,13 +647,11 @@ input[type="checkbox"] { accent-color: var(--olive); }
 
 /* Together Club — editorial layout refinement. Content is opaque; glass is navigation. */
 :root {
-  --paper: #f9f7fb; --surface: #fff; --ink: #29243b; --muted: #6b6177;
+    --ink: #29243b; --muted: #6b6177;
   --line: #eae5ef; --olive: #69469e; --accent: #8259bc;
   --lilac: #e8defa; --pink: #f8dfe8; --peach: #fbe5d2; --mint: #dceee4;
-  --blue: #e0edf9; --yellow: #faedc8; --radius-card: 23px;
-  --glass-solid: #fcfaff; --glass-tint: #fcfaffc4;
+  --blue: #e0edf9; --yellow: #faedc8;
   --glass-depth: 0 8px 26px #4b326b20, inset 0 1px 1px #fff, inset 0 -1px 2px #b1a0d42b;
-  --accent-fill: radial-gradient(ellipse at 30% 0%, #fff6, transparent 62%), linear-gradient(145deg,#a482e3,#7450b4);
 }
 body { background: var(--paper); font-size: 15px; line-height: 1.4; }
 .shell { max-width: 650px; padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
@@ -825,7 +785,9 @@ input:required,textarea:required { border-bottom-color: #e3dbea; }
 }
 
 /* Together Club v2: compact travel journal; native controls retain real form fields. */
-:root { --paper:#f8f5fb; --surface:#fffdfd; --glass-tint:rgba(255,251,255,.62); --glass-solid:#faf6ff; --accent-fill:radial-gradient(ellipse at 18% 0%,#fff8,transparent 58%),linear-gradient(145deg,#aa86e8,#6940a8); --radius-card:21px; }
+:root {
+     --accent-fill:radial-gradient(ellipse at 18% 0%,#fff8,transparent 58%),linear-gradient(145deg,#aa86e8,#6940a8); --radius-card:21px;
+}
 body { background:radial-gradient(ellipse at 98% 4%,#fbe1ed 0,transparent 33rem),radial-gradient(ellipse at 0% 15%,#e6dcfc 0,transparent 30rem),#faf8fc; background-attachment:fixed; }
 .shell { padding-inline:max(14px,env(safe-area-inset-left)); }
 main { padding-top:10px; padding-bottom:calc(112px + var(--safe-bottom)); }
@@ -1059,7 +1021,9 @@ main { padding-top:10px; padding-bottom:calc(112px + var(--safe-bottom)); }
 }
 
 /* v3 Bubble & Glass: saturated atmosphere behind opaque content; refractive controls. */
-:root { --paper:#e5e2f5; --surface:#fffdfd; --glass-tint:rgba(255,253,255,.48); --glass-solid:#faf7ff; }
+:root {
+ --paper:#e5e2f5; --surface:#fffdfd; --glass-tint:rgba(255,253,255,.48); --glass-solid:#faf7ff;
+}
 body { background:#e5e2f5; background-image:radial-gradient(ellipse at 2% 12%,#c6c5f3 0%,transparent 55%),radial-gradient(ellipse at 100% 6%,#f6cbdc 0%,transparent 48%),radial-gradient(ellipse at 80% 75%,#c8d8f6 0%,transparent 65%),linear-gradient(145deg,#e1d9f5,#eee1ef 65%,#d9e3f5); background-attachment:fixed; }
 .sections { gap:13px; }
 .panel,.day .club-day-panel,.club-booking { background:#fffdfefb; border:1px solid #fff9; border-radius:25px; box-shadow:0 10px 24px #52427515,0 2px 6px #5242750b,inset 0 1px 0 #fff; }
@@ -1580,4 +1544,27 @@ body:has(#editor[open]) #map-sheet { visibility: hidden; }
 @media (max-width:380px) {
   #app[data-section=expenses] .settlement-head { grid-template-columns:auto minmax(0,1fr); }
   #app[data-section=expenses] .settlement-head>.btn { grid-column:2; justify-self:start; }
+}
+
+/* Shared spacing for the fixed dock and scroll targets. */
+:root { --dock-clearance: calc(112px + var(--safe-bottom)); }
+html { scroll-padding-bottom: var(--dock-clearance); }
+main.shell:not([data-section=map]) { padding-bottom: var(--dock-clearance); }
+.day-money { display:flex; flex-wrap:wrap; gap:5px 12px; margin:4px 0 12px; padding:0; list-style:none; color:var(--ink); font-size:.84rem; }
+.masthead :is(#assistant-button,#global-search-button,#profile-label) { min-width:44px; min-height:44px; }
+.map-world .map-z-controls button, #app[data-section=expenses] .settlement-head>.btn { min-height:44px; min-width:44px; }
+:where(a,button,input,textarea,select,summary):focus-visible { outline:2px solid #593580; outline-offset:3px; }
+
+@media (min-width:768px) {
+  .shell { max-width:860px; padding-inline:24px; }
+  .home-stack { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+  .home-stack > :is(.trip-shortcuts,.balance-card,.budget-panel) { grid-column:1/-1; }
+  .home-stack > .home-converter { min-width:0; }
+}
+@media (min-width:1024px) {
+  #app[data-section=expenses] { max-width:1080px; }
+  .expense-stack { grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:start; }
+  .expense-stack > :is(.currency-panel,.duplicate-panel,.finance-limits) { grid-column:1/-1; }
+  .expense-stack > :is(.finance-total,.finance-history) { grid-column:1; }
+  .expense-stack > :is(.settlement,.finance-categories) { grid-column:2; }
 }

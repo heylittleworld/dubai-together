@@ -78,7 +78,7 @@ try {
   legacy=false;
   const headers=(await search()).headers;
   assert.equal(headers['X-Dubai-Release'],'7.8');
-  assert.equal(headers['X-Dubai-Build'],'26');
+  assert.equal(headers['X-Dubai-Build'],'27');
   assert.equal(buckets.at(-1),'places:0');
   databasePermissionDenied=true;
   const length=buckets.length;

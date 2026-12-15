@@ -1,4 +1,4 @@
-import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, forecast, expenseEquivalent, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.js';
+import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, forecast, expenseEquivalent, expenseTotals, validTransferChanges, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.js';
 import { bookingDraft, isFood, planDraft } from './import.js';
 import { cloudFunctionUrl } from './config.js';
 import { locationFromLink, mountMap, validLocation } from './map.js';
@@ -152,9 +152,9 @@ let assistantText = '';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const money = (value, currency = 'AED') => `${format.format(value)} ${currency}`;
 const displayCurrencyKey = 'dubai-together-display-currency:' + appRoot.pathname;
-function displayCurrency(){try{const c=localStorage.getItem(displayCurrencyKey);if(currencies.includes(c)&&trip()?.settings.rates[c]>0)return c;}catch{}return 'AED';}
-const fils = value => {const c=displayCurrency();return money(value / 100 / (trip()?.settings.rates[c]||1),c);};
-function currencySwitch(){return `<div class="currency-switch" aria-label="Валюта отображения">${currencies.map(c=>`<button type="button" class="chip" data-action="display-currency" data-mode="${c}" aria-pressed="${displayCurrency()===c}" ${trip().settings.rates[c]>0?'':'disabled'}>${c}</button>`).join('')}</div>`;}
+function displayCurrency(){try{const c=localStorage.getItem(displayCurrencyKey);if(currencies.includes(c))return c;}catch{}return 'AED';}
+const fils = value => {const c=displayCurrency(), rate=trip()?.settings.rates[c];return rate ? money(value / 100 / rate,c) : 'Курс недоступен';};
+function currencySwitch(){return `<div class="currency-switch" aria-label="Валюта отображения">${currencies.map(c=>`<button type="button" class="chip" data-action="display-currency" data-mode="${c}" aria-pressed="${displayCurrency()===c}">${c}</button>`).join('')}</div>`;}
 function ratePayload(data){const a=Number(data?.rates?.AED),r=Number(data?.rates?.RUB),stamp=Number(data?.time_last_update_unix);if(data?.result!=='success'||data.base_code!=='USD'||!(a>0&&a<=1000&&r>0&&a/r>=.000001&&a/r<=1000)||!Number.isFinite(stamp)||stamp<=0)throw Error('Не удалось получить корректный курс');return {rates:{AED:1,USD:a,RUB:a/r},ratesUpdatedAt:new Date(stamp*1000).toISOString(),ratesMode:'auto'};}
 const converterCacheKey = 'dubai-together-online-rates:' + appRoot.pathname;
 const converterModeKey = converterCacheKey + ':mode';
@@ -269,6 +269,15 @@ async function normalizePhotoBlob(blob) {
   throw Error('Файл не является читаемым фото');
 }
 
+async function withPhotoTimeout(processPhoto) {
+  let timer;
+  const limit = new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(Error('Фото обрабатывается слишком долго. Попробуй файл меньшего размера.')),8000);
+  });
+  try { return await Promise.race([processPhoto(),limit]); }
+  finally { clearTimeout(timer); }
+}
+
 async function downloadPlacePhoto(photo) {
   const maxBytes = maxAttachmentMb*1024*1024;
   const response = await fetch(photo.url, {credentials:'omit', redirect:'error',
@@ -294,8 +303,8 @@ async function downloadPlacePhoto(photo) {
   try {
     const image = new Image();
     image.src = url;
-    await image.decode();
-  } finally { URL.revokeObjectURL(url); }
+    await withPhotoTimeout(()=>image.decode());
+  } finally { image.removeAttribute('src'); URL.revokeObjectURL(url); }
   return new File([blob],'Wikimedia Commons.'+extensions[type],{type});
 }
 
@@ -316,7 +325,7 @@ async function showPlaceThumbnail(img) {
       placeThumbnails.set(id, (async () => {
         const original = new Image();
         original.src = await photoUrl(id);
-        await original.decode();
+        await withPhotoTimeout(()=>original.decode());
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 112;
         const size = Math.min(original.naturalWidth,original.naturalHeight);
@@ -330,7 +339,7 @@ async function showPlaceThumbnail(img) {
       const url = await placeThumbnails.get(id);
       if (!img.isConnected) return;
       img.src = url;
-      await img.decode();
+      await withPhotoTimeout(()=>img.decode());
       img.hidden = false;
       img.parentElement.classList.add('has-thumbnail');
       return;
@@ -399,7 +408,7 @@ async function hydratePhoto(img) {
       const url = await photoUrl(id);
       if (!img.isConnected) return;
       img.src = url;
-      await img.decode();
+      await withPhotoTimeout(()=>img.decode());
       img.hidden = false;
       delete img.dataset.photoError;
       fallback.hidden = true;
@@ -534,7 +543,7 @@ async function persistOffline(doc) {
   offlineDoc = doc;
 }
 function showLocal() { state = { ...offlineDoc.base, trip: structuredClone(offlineDoc.local) }; }
-function mergeTrips(base, mine, remote) {
+function mergeTrips(base, mine, remote, prefer = 'local') {
   const conflicts = [];
   function pick(b,l,r,path,deep=false) {
     if (equal(l,b)) return r;
@@ -549,7 +558,7 @@ function mergeTrips(base, mine, remote) {
     if (deep && [b,l,r].every(x=>Array.isArray(x)&&x.length===2) && /\.(reviews|names|personal)$/.test(path)) {
       return [0,1].map(i=>pick(b[i],l[i],r[i],path+'.'+i,true));
     }
-    conflicts.push(path); return l;
+    conflicts.push(path); return prefer === 'server' ? r : l;
   }
   const normalizedSettings=t=>({...t.settings,avatars:t.settings.avatars||{},checklist:t.settings.checklist||{}});
   const result = {...remote,settings:pick(normalizedSettings(base),normalizedSettings(mine),normalizedSettings(remote),'settings',true)};
@@ -570,7 +579,7 @@ function mergeTrips(base, mine, remote) {
     }
   }
   for(const [type,field] of [['expenses','routeId'],['route','wishId']]) {
-    const ids=result[type].map(x=>x[field]).filter(Boolean);
+    const ids=result[type].filter(x=>x[field]).map(x=>type==='route' ? x[field]+':'+x.date : x[field]);
     if(new Set(ids).size!==ids.length) conflicts.push(type+': повторная связанная запись');
   }
   if(!validTrip(result)) conflicts.push('Проверьте объединённые данные');
@@ -583,7 +592,7 @@ function paintSync() {
   const pending=pendingOffline();
   const label=offlineError || (!navigator.onLine ? (pending?'Офлайн · изменения сохранены':'Офлайн · локальная копия') : syncBusy?'Синхронизация…':pending?'Изменения ожидают отправки':offlineKey?'Синхронизировано':'Только онлайн');
   el.dataset.status=offlineError?'error':!navigator.onLine||pending?'pending':syncBusy?'busy':'ok';
-  el.innerHTML=`<span class="sync-dot"></span><span>${escape(label)}</span>${pending||offlineError?'<button type="button" data-action="sync-retry">Повторить</button>':''}${pending?'<button type="button" data-action="sync-export">Копия</button>':''}${offlineError.startsWith('Сессия истекла')?'<button type="button" data-action="sync-login">Войти снова</button>':''}${pending&&offlineError.startsWith('Конфликт')?'<button type="button" data-action="sync-server">Версия сервера</button>':''}`;
+  el.innerHTML=`<span class="sync-dot"></span><span>${escape(label)}</span>${pending||offlineError?'<button type="button" data-action="sync-retry">Повторить</button>':''}${pending?'<button type="button" data-action="sync-export">Копия</button>':''}${offlineError.startsWith('Сессия истекла')?'<button type="button" data-action="sync-login">Войти снова</button>':''}${pending&&offlineError.startsWith('Конфликт')?'<button type="button" data-action="sync-server">Разрешить конфликт</button>':''}`;
 }
 function exportOffline() {
   if(!offlineDoc) return;
@@ -676,13 +685,21 @@ function notify(text) {
 
 const displayMinor = (value, currency = displayCurrency()) => money(Math.round(value) / 100, currency);
 const displayedTotal = (value, estimated) => (estimated ? '≈ ' : '') + displayMinor(value);
+const missingFX = amounts => Object.keys(amounts).length > 0;
+const originalTotals = amounts => Object.entries(amounts).map(([code,amount])=>displayMinor(amount,code)).join(' · ');
+const exchangeWarning = amounts => missingFX(amounts)
+  ? `<p class="meta">Курс недоступен · отдельно ${escape(originalTotals(amounts))}</p>` : '';
+const subtotal = (value, estimated, amounts) => !value && missingFX(amounts)
+  ? 'Курс недоступен' : displayedTotal(value,estimated);
+const dayMoney = summary => [summary.total || !missingFX(summary.unconverted) ? displayedTotal(summary.total,summary.estimated) : '',
+  missingFX(summary.unconverted) ? originalTotals(summary.unconverted)+' (курс недоступен)' : ''].filter(Boolean).join(' · ');
 const debtRows = finance => currencies.filter(code => finance.debts[code]).map(currency => ({
   currency, amount: Math.abs(finance.debts[currency]), payer: finance.debts[currency] > 0 ? 1 : 0,
 }));
 const direction = payer => trip().settings.names[payer] + ' → ' + trip().settings.names[1-payer];
 function debtEquivalent(rows) {
   const active = displayCurrency(), rates = trip().settings.rates;
-  if (!rows.length || rows.some(row => !rates[row.currency])) return '';
+  if (!rows.length || !rates[active] || rows.some(row => !rates[row.currency])) return '';
   const total = rows.reduce((sum, row) => sum + (row.payer === rows[0].payer ? 1 : -1)
     * row.amount * rates[row.currency] / rates[active], 0);
   return displayedTotal(Math.abs(total), true);
@@ -731,7 +748,7 @@ async function saveAvatar(file, i) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image(); img.src = url;
-    await img.decode();
+    await withPhotoTimeout(()=>img.decode());
     const size = Math.min(img.naturalWidth,img.naturalHeight);
     if (!size) throw new Error('Не удалось открыть фото.');
     const canvas = document.createElement('canvas'); canvas.width=canvas.height=256;
@@ -743,6 +760,7 @@ async function saveAvatar(file, i) {
 }
 
 function paidBreakdown(finance) {
+  if (!finance.total && missingFX(finance.unconverted)) return '';
   const percentages = finance.total ? [Math.round(finance.paid[0] / finance.total * 100), 0] : [0, 0];
   if (finance.total) percentages[1] = 100 - percentages[0];
   return `<div class="paid-breakdown">
@@ -750,8 +768,8 @@ function paidBreakdown(finance) {
       ? `<span class="person-${i}" data-paid="${paid}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
     <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
       ${avatar(name,i)}
-      <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(finance.paid[i],finance.estimatedPaid[i])}</strong><small class="person-percent">${percentages[i]}% от оплат</small>
-      ${finance.total ? `<span class="sr-only"> · ${percentages[i]}% от всех оплат</span>` : ''}</span></div>`).join('')}</div>
+      <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(finance.paid[i],finance.estimatedPaid[i])}</strong><small class="person-percent">${percentages[i]}% ${missingFX(finance.unconverted)?'среди пересчитанных оплат':'от оплат'}</small>
+      ${finance.total ? `<span class="sr-only"> · ${percentages[i]}% ${missingFX(finance.unconverted)?'среди пересчитанных оплат':'от всех оплат'}</span>` : ''}</span></div>`).join('')}</div>
   </div>`;
 }
 
@@ -771,21 +789,22 @@ function tripDates() {
 function budget(finance) {
   const planned = forecast(trip(), displayCurrency());
   const settings = trip().settings;
-  const limit = toFils(settings.budget, 1) / trip().settings.rates[displayCurrency()];
+  const limit = expenseEquivalent({currency:'AED',amount:settings.budget,rate:1}, displayCurrency(),settings.rates);
   const pending = planned.pending[0] + planned.pending[1];
   const projected = finance.total + pending;
   const rest = limit - projected;
-  const progress = limit ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
+  const balancedBudget = !missingFX(finance.unconverted) && !missingFX(planned.unconverted);
+  const progress = limit && balancedBudget ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
   return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
-      <div><span class="meta">Фактические расходы</span><strong>${displayedTotal(finance.total,finance.estimated)}</strong></div>
+      <div><span class="meta">Фактические расходы</span><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
     </div>
-    ${paidBreakdown(finance)}
+    ${paidBreakdown(finance)}${exchangeWarning(finance.unconverted)}
     <div class="budget-projections">
-      <div><span class="meta">Ещё запланировано</span><strong>${displayedTotal(pending,planned.estimated)}</strong></div>
-      <div><span class="meta">Прогноз на поездку</span><strong>${displayedTotal(projected,finance.estimated || planned.estimated)}</strong></div>
+      <div><span class="meta">Ещё запланировано</span><strong>${subtotal(pending,planned.estimated,planned.unconverted)}</strong></div>
+      <div><span class="meta">Прогноз на поездку</span><strong>${balancedBudget ? displayedTotal(projected,finance.estimated || planned.estimated) : 'Неполный прогноз'}</strong></div>
     </div>
-    ${progress}
-    ${limit ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + displayMinor(-rest) : 'До общего лимита осталось ' + displayMinor(rest)}</p>` : ''}
+    ${exchangeWarning(planned.unconverted)}${progress}
+    ${limit && balancedBudget ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + displayMinor(-rest) : 'До общего лимита осталось ' + displayMinor(rest)}</p>` : ''}
     `, '', 'budget-panel');
 }
 
@@ -794,8 +813,8 @@ function personalBudget(finance) {
   return panel(iconBadge('wallet')+'Лимиты и доли', `<div class="grid personal-cards">
       ${settings.budget ? `<div class="total-limit"><span class="meta">Общий лимит</span><strong>${fils(toFils(settings.budget,1))}</strong></div>` : ''}
       ${settings.names.map((name,i)=>{
-        const cap=toFils(settings.personal?.[i]||0,1) / trip().settings.rates[displayCurrency()], remaining=cap-finance.shares[i]-planned.pending[i];
-        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${displayedTotal(finance.shares[i],finance.estimatedShares[i])}</strong></p>${cap?`<p>Личный лимит · <strong>${displayMinor(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно по прогнозу'} · <strong>${displayMinor(Math.abs(remaining))}</strong></p>`:''}</div>`;
+        const cap=expenseEquivalent({currency:'AED',amount:settings.personal?.[i]||0,rate:1},displayCurrency(),settings.rates), remaining=cap-finance.shares[i]-planned.pending[i];
+        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${displayedTotal(finance.shares[i],finance.estimatedShares[i])}</strong></p>${cap && !missingFX(finance.unconverted) && !missingFX(planned.unconverted)?`<p>Личный лимит · <strong>${displayMinor(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно по прогнозу'} · <strong>${displayMinor(Math.abs(remaining))}</strong></p>`:''}</div>`;
       }).join('')}
     </div>${planned.unknown ? `<p class="meta finance-unknown">Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}`,button('Настроить','limits-settings','subtle'),'finance-limits');
 }
@@ -887,7 +906,9 @@ function expenseEntry(item, type, unapplied = 0) {
   const transfer = type === 'transfers';
   const booking = type === 'bookings';
   const names = trip().settings.names;
-  const converted = transfer || item.currency === displayCurrency() ? '' : displayedTotal(expenseEquivalent(item, displayCurrency(), trip().settings.rates), true);
+  const value = expenseEquivalent(item,displayCurrency(),trip().settings.rates);
+  const converted = transfer || item.currency === displayCurrency() ? '' : value === null
+    ? 'Курс недоступен' : displayedTotal(value,true);
   const detail = transfer ? `${names[item.payer]} → ${names[1 - item.payer]}`
     : `${names[item.payer]} · ${item.category}`;
   const entryDate = booking ? item.paidDate : item.date;
@@ -916,22 +937,23 @@ function expenses(finance) {
   const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
   const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
-  const limit = toFils(trip().settings.budget, 1) / trip().settings.rates[displayCurrency()];
+  const limit = expenseEquivalent({currency:'AED',amount:trip().settings.budget,rate:1}, displayCurrency(),trip().settings.rates);
   const categoriesList = panel(iconBadge('pie','mint') + 'Расходы по категориям', Object.keys(finance.byCategory).length
     ? Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="category-row tone-${(categoryVisual[category] || categoryVisual.Другое)[1]}">
       ${iconBadge(...(categoryVisual[category] || categoryVisual.Другое))}<div><strong>${escape(category)}</strong>
       <progress value="${amount}" max="${finance.total}" aria-label="${escape(category)}"></progress></div><b>${displayedTotal(amount,finance.estimatedCategories[category])}</b></div>`).join('')
-    : '<p class="empty">Категории появятся после первой оплаты.</p>');
+    : missingFX(finance.unconverted) ? '<p class="empty">Суммы по категориям появятся после добавления курса.</p>'
+      : '<p class="empty">Категории появятся после первой оплаты.</p>', '', 'finance-categories');
   const potentialDuplicates = history.filter((item,i)=>history.some((other,j)=>j<i&&other.id!==item.id&&other.date===item.date&&other.currency===item.currency&&Math.round(other.amount*100)===Math.round(item.amount*100)));
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
   const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
-    + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'));
+    + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'), '', 'finance-history');
   return header('Расходы') + `<div class="sections expense-stack">
       ${currencyPanel()}
       ${duplicateNotice}
-        <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${displayedTotal(finance.total,finance.estimated)}</strong></div>
-          ${limit ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
-          ${paidBreakdown(finance)}</section>
+        <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
+          ${limit && !missingFX(finance.unconverted) ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
+          ${paidBreakdown(finance)}${exchangeWarning(finance.unconverted)}</section>
         ${settlementCard(finance)}
         ${categoriesList}
         ${fullHistory}
@@ -992,7 +1014,7 @@ function timelineItem(entry) {
   const booking = type === 'bookings';
   const place = !booking && trip().wish.find(place => place.id === item.wishId);
   const linked = !booking ? trip().expenses.filter(expense => expense.routeId === item.id) : [];
-  const cost = booking ? (item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется') : linked.length ? 'Факт · ' + displayedTotal(linked.reduce((sum,e)=>sum+expenseEquivalent(e,displayCurrency(),trip().settings.rates),0),linked.some(e=>e.currency!==displayCurrency())) : totalPrice(item);
+  const cost = booking ? (item.free ? 'Бесплатно' : item.amount ? money(item.amount,item.currency) : 'Цена уточняется') : linked.length ? 'Факт · ' + dayMoney(expenseTotals(linked,displayCurrency(),trip().settings.rates)) : totalPrice(item);
   const heading = booking && item.kind === 'Отель' ? (phase === 'end' ? 'Выезд из отеля' : 'Заселение') : booking && item.kind === 'Авиабилет' ? (phase === 'end' ? 'Прилёт' : 'Вылет') : item.title;
   const secondary = booking ? (heading !== item.title ? item.title : item.address || item.kind) : (item.address || place?.title || '');
   return `<li class="club-timeline-row ${place ? 'place-color-' + categoryOf(place) : 'tone-' + tone}">
@@ -1024,13 +1046,14 @@ function itinerary() {
     const known = events.filter(item => item.price != null && !records.some(expense => expense.routeId === item.id));
     const paidToday = [...records.filter(expense => expense.date === date),
       ...trip().bookings.filter(booking => booking.paid && booking.paidDate === date)];
-    const actual = paidToday.reduce((sum, expense) => sum + toFils(expense.amount, expense.rate), 0);
     const plannedBookings = trip().bookings.filter(booking => !booking.paid && booking.date === date && (booking.amount || booking.free));
-    const plan = known.length || plannedBookings.length ? 'Планы дня · ' + fils(known.reduce((sum, item) => sum + toFils(item.price, 1), 0) +
-      plannedBookings.reduce((sum, booking) => sum + toFils(booking.amount, booking.rate), 0)) : '';
+    const sumDay = items => dayMoney(expenseTotals(items,displayCurrency(),trip().settings.rates));
+    const plan = [...known.map(item=>({amount:item.price,currency:'AED',rate:1})),...plannedBookings];
+    const totals = [paidToday.length ? 'Потрачено · '+sumDay(paidToday) : '', plan.length ? 'В планах · '+sumDay(plan) : ''].filter(Boolean);
     const entries = dayEntries(date);
     return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel club-day-panel">
       <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${entries.length} событий</p></div><div class="day-head-pills"><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span><span data-weather="${escape(date)}" ${weatherHTML(date)?'':'hidden'}>${weatherHTML(date)}</span></div></div>
+      ${totals.length ? `<ul class="day-money">${totals.map(total=>`<li>${escape(total)}</li>`).join('')}</ul>` : ''}
       ${entries.length ? `<ol class="club-timeline">${entries.map(timelineItem).join('')}</ol>` : `<div class="club-empty-day">${iconBadge('calendar')}<div><strong>День для новых впечатлений</strong><small>Добавьте первое событие или место из вишлиста.</small></div></div>`}
       ${button('+ Добавить событие', 'add-menu', 'subtle day-add', actionData('route') + ` data-date="${date}"`)}
     </div></section>`;
@@ -1288,7 +1311,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.8 · сборка 26',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.8 · сборка 27',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -1475,6 +1498,7 @@ function transferParts() {
         || !Number.isSafeInteger(debtMinor) || debtMinor<1 || debtMinor>available[code]) {
       return [{row,error:'Проверь сумму и курс. Погашение должно быть в пределах долга.'}];
     }
+    if (!full && debtMinor === available[code]) return [{row,error:'Эта сумма покрывает весь долг. Выбери полное погашение.'}];
     return [{row,currency:code,paidMinor,debtMinor,rate,full}];
   });
 }
@@ -1855,6 +1879,7 @@ async function sendAssistant(prompt, context, history) {
   paintAssistant();
   try {
     let result;
+    if (navigator.onLine && !assistantConsent) throw Error('Подтверди отправку данных облачному помощнику, отправив сообщение ещё раз.');
     if (navigator.onLine) result = await api('assistant','POST',assistantPayload(prompt,context,assistantRecentPlaces,history));
     else {
       const localDraft = localAssistant(prompt, trip().settings.start || today());
@@ -1878,11 +1903,16 @@ async function sendAssistant(prompt, context, history) {
   }
 }
 
+let assistantConsent = false;
 function submitAssistant(event) {
   event.preventDefault();
   const field = form.elements.prompt;
   const prompt = field.value.trim();
   if (assistantRequest || !prompt) return;
+  if (navigator.onLine && !assistantConsent) {
+    if (!confirm('Разрешить отправку сообщений и нужных данных поездки облачному помощнику Yandex AI на время работы приложения? Для поиска названия мест могут передаваться поисковым сервисам.')) return;
+    assistantConsent = true;
+  }
   const prior = assistantHistory.slice();
   assistantHistory.push({role:'user',content:prompt});
   assistantHistory=assistantHistory.slice(-40);
@@ -1894,8 +1924,8 @@ function submitAssistant(event) {
 function openImport(target, original = '', date = '') {
   edit = { type: 'import', target };
   document.querySelector('#editor-title').textContent = target === 'route' ? 'Импорт плана' : 'Импорт бронирования';
-  form.innerHTML = `<label class="field">Скриншот или одностраничный PDF до ${maxImportMb} МБ<input name="image" type="file" accept="image/png,image/jpeg,application/pdf"></label>
-    <p class="meta">Файл обрабатывает Yandex Vision OCR.</p>
+  form.innerHTML = `<label class="field">Фото, скриншот или одностраничный PDF до ${maxImportMb} МБ<input name="image" type="file" accept="image/png,image/jpeg,application/pdf"></label>
+    <p class="meta">Перед отправкой файла в Яндекс приложение попросит подтверждение.</p>
     ${target === 'route' ? field('Дата по умолчанию', 'date', date || selectedDay || trip().settings.start || today(), 'date', 'required') : ''}
     ${editorGroup('Вставить текст', textarea('Текст из документа или переписки', 'raw', original, 12000))}
     <p class="form-error" role="alert" hidden></p>`
@@ -1932,6 +1962,7 @@ async function submitImport(event) {
       const image = values.get('image');
       if (!raw && image?.size) {
         if (image.size > maxImportMb * 1024 * 1024) throw new Error(`Файл должен быть не больше ${maxImportMb} МБ.`);
+        if (!confirm('Отправить выбранный файл в Yandex Vision для распознавания текста?')) return;
         submit.textContent = 'Распознаём…';
         raw = (await api('recognize', 'POST', image)).text;
         form.elements.raw.value = raw;
@@ -1985,12 +2016,14 @@ async function changeTrip(update,newUploads=[]) {
         // Re-run the edit on the newest local state if a sync completed during form handling.
         const draft=structuredClone(trip()); update(draft);
         if(!validTrip(draft)) throw new Error('Проверьте данные.');
+        if(!validTransferChanges(trip(),draft)) throw Error('Остаток долга изменился. Открой перевод заново и проверь сумму.');
         await persistOffline({base:offlineDoc.base,local:draft,uploads:[...(offlineDoc.uploads||[]),...newUploads]}); showLocal();
       });
       offlineError=''; render(); void syncOffline(); return;
     }
     const next=structuredClone(trip()); update(next);
     if(!validTrip(next)) throw new Error('Проверьте даты, суммы и обязательные поля.');
+    if(!validTransferChanges(trip(),next)) throw Error('Остаток долга изменился. Открой перевод заново и проверь сумму.');
     state = await api('trip', 'PUT', { rev: state.rev, trip: next });
     render();
   } catch (error) {
@@ -2010,9 +2043,25 @@ function unchanged(key, id, original, type) {
   return equal(latest,original);
 }
 
-async function compressTripPhoto(file){
-  if(!file.type.startsWith('image/'))return file;
-  const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();const scale=Math.min(1,1400/Math.max(img.naturalWidth,img.naturalHeight));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.76));if(!blob||blob.size>maxAttachmentMb*1024*1024)throw Error('Фото слишком большое. Выберите более компактный файл.');return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});}catch(e){throw Error('Не удалось уменьшить фото. Выберите JPG или PNG меньшего размера.');}finally{URL.revokeObjectURL(url);}
+async function compressTripPhoto(file) {
+  if (!file.type.startsWith('image/')) return file;
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  const resize = async () => {
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1,1400/Math.max(image.naturalWidth,image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height = Math.max(1,Math.round(image.naturalHeight*scale));
+    canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);
+    return new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.76));
+  };
+  try {
+    const blob = await withPhotoTimeout(()=>resize().catch(()=>{throw Error('Не удалось открыть фото. Попробуй JPG или PNG.');}));
+    if (!blob || blob.size>maxAttachmentMb*1024*1024) throw Error('Фото слишком большое. Попробуй файл меньшего размера.');
+    return new File([blob],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
+  } finally { image.removeAttribute('src'); URL.revokeObjectURL(url); }
 }
 async function saveEditor(event) {
   event.preventDefault();
@@ -2267,7 +2316,7 @@ app.addEventListener('submit', async event => {
       if(old){
         if(!offlineKey){storeSession(old.token);state={setup:false};throw new Error('Не удалось восстановить локальную базу.');}
         try{await persistOffline(old.doc);}catch(error){storeSession(old.token);offlineKey=old.key;offlineDoc=old.doc;state={setup:false};throw error;}
-        if(old.key!==offlineKey)await offlineStorage('delete',undefined,old.key).catch(()=>{});recovery=null;showLocal();void syncOffline();
+        recovery=null;showLocal();void syncOffline();
       }else if(offlineKey){try{await persistOffline({base:state,local:state.trip,uploads:[]});}catch{offlineKey='';offlineError='Локальное хранилище недоступно';}}
     }
     history.replaceState(null, '', '#home');
@@ -2434,12 +2483,12 @@ async function actions(event) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     }
-    if(action==='display-currency'){if(currencies.includes(mode)&&trip().settings.rates[mode]>0){try{localStorage.setItem(displayCurrencyKey,mode);}catch{}render();}return;}
+    if(action==='display-currency'){if(currencies.includes(mode)){try{localStorage.setItem(displayCurrencyKey,mode);}catch{}render();}return;}
     if(action==='refresh-rates'){if(!navigator.onLine)throw Error('Нет интернета. Используются сохранённые курсы.');control.disabled=true;if(await refreshRates(true))notify('Курсы обновлены · автообновление включено');return;}
     if(action==='limits-settings'){openEditor('settings',undefined,{limitsOnly:true});return;}
     if(action==='currency-settings'){openEditor('settings',undefined,{currencyOnly:true});return;}
     if(action==='disable-auto-rates'){await changeTrip(next=>{next.settings.ratesMode='manual';});notify('Автообновление выключено');return;}
-    if(action==='check-update'){if(!navigator.onLine)throw Error('Для обновления нужен интернет');const reg=await navigator.serviceWorker?.getRegistration();if(!reg)throw Error('Service Worker недоступен');await reg.update();if(reg.installing||reg.waiting){const worker=reg.installing||reg.waiting;notify('Обновление загружается…');await new Promise((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Обновление ещё загружается. Повторите проверку позже.')),25000);const check=()=>{if(worker.state==='activated'){clearTimeout(timeout);worker.removeEventListener('statechange',check);resolve();}else if(worker.state==='redundant'){clearTimeout(timeout);worker.removeEventListener('statechange',check);reject(Error('Не удалось установить обновление'));}};worker.addEventListener('statechange',check);check();});}if(dialog.open||writes){notify('Обновление готово. Закройте форму и повторите проверку.');return;}location.reload();return;}
+    if(action==='check-update'){ await updateShell(); return; }
     if (action === 'settings') openEditor('settings');
     if (action === 'import') openImport(type, '', date);
     if (action === 'import-back') openImport('route', edit.original, edit.date);
@@ -2507,12 +2556,23 @@ async function actions(event) {
     if (action === 'sync-retry') { void syncOffline(); return; }
     if (action === 'sync-export') { exportOffline(); return; }
     if (action === 'sync-server') {
-      if(offlineDoc?.uploads?.length) throw new Error('В локальной копии есть неотправленные файлы. Сначала повторите синхронизацию или скачайте вложения.');
-      if(!confirm('Сохранить резервную копию и заменить локальные изменения серверной версией? Несинхронизированные записи останутся только в скачанном JSON.')) return;
-      if(syncTask) await syncTask;
+      if (!confirm('Для спорных полей использовать версию сервера? Независимые локальные изменения сохранятся.')) return;
+      if (syncTask) await syncTask;
+      const snapshot=offlineDoc, key=offlineKey;
       const remote=await api('trip');
-      await locked(async()=>{exportOffline(); await persistOffline({base:remote,local:remote.trip,uploads:[]}); showLocal(); offlineError='';});
-      render(); return;
+      await locked(async()=>{
+        if (key!==offlineKey || snapshot!==offlineDoc) throw Error('Пока шла проверка, данные изменились. Повтори действие.');
+        const resolved=mergeTrips(snapshot.base.trip,snapshot.local,remote.trip,'server');
+        if (!validTrip(resolved.trip) || !validTransferChanges(remote.trip,resolved.trip)
+          || resolved.conflicts.some(path=>path.includes('повторная связанная запись'))) {
+          throw Error('Конфликт требует ручной правки. Скачай копию и проверь дубли или спорный перевод.');
+        }
+        await offlineStorage('put',snapshot,key+':conflict-backup');
+        exportOffline();
+        await persistOffline({base:remote,local:resolved.trip});
+        showLocal(); offlineError='';
+      });
+      render(); void syncOffline(); return;
     }
     if (action === 'logout') {
       if(pendingOffline()) throw new Error('Сначала синхронизируйте изменения или сохраните локальную копию. Выход заблокирован, чтобы не потерять записи.');
@@ -2522,7 +2582,7 @@ async function actions(event) {
       try{if(assistantHistoryKey())localStorage.removeItem(assistantHistoryKey());}catch{}
       offlineDoc=null; offlineKey=''; offlineError='';
       if (cloud) clearSession();else clearPhotoUrls();
-      assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];assistantRequest=assistantResult=assistantFailure=undefined;assistantText='';placeResults=[];mapPreview=null;mapCamera=null;mapFilter='all';activePin='';
+      assistantConsent=false;assistantHistory=[];assistantBatch=null;assistantRecentPlaces=[];assistantRequest=assistantResult=assistantFailure=undefined;assistantText='';placeResults=[];mapPreview=null;mapCamera=null;mapFilter='all';activePin='';
       inviteLink = '';
       state = { setup: false };
       history.replaceState(null, '', appRoot.pathname);
@@ -2541,10 +2601,53 @@ window.addEventListener('hashchange', () => {
   else window.scrollTo(0, 0);
 });
 
+let shellUpdating = false;
+function unsavedOnScreen() {
+  return dialog.open || writes || syncTask || assistantRequest || Boolean(assistantText.trim())
+    || Boolean(document.querySelector('#checklist-form input[name=title]')?.value.trim());
+}
+
+async function updateShell() {
+  if (shellUpdating) return;
+  if (!navigator.onLine) throw Error('Для обновления нужен интернет.');
+  if (unsavedOnScreen()) { notify('Заверши текущий ввод или дождись синхронизации, затем повтори обновление.'); return; }
+  const registration = await navigator.serviceWorker?.getRegistration();
+  if (!registration) throw Error('Service Worker недоступен.');
+  shellUpdating = true;
+  try {
+    await registration.update();
+    const worker = registration.waiting || registration.installing;
+    if (worker) {
+      notify('Подготавливаем обновление…');
+      await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>finish(Error('Обновление ещё загружается. Попробуй позже.')),25000);
+        const finish=error=>{
+          clearTimeout(timeout);
+          worker.removeEventListener('statechange',check);
+          error ? reject(error) : resolve();
+        };
+        const check=()=>{
+          if (worker.state==='installed') {
+            if (unsavedOnScreen()) return finish(Error('Обновление готово. Заверши текущий ввод и повтори.'));
+            worker.postMessage({type:'activate-shell'});
+          } else if (worker.state==='activated') finish();
+          else if (worker.state==='redundant') finish(Error('Не удалось установить обновление.'));
+        };
+        worker.addEventListener('statechange',check);
+        check();
+      });
+    }
+    if (unsavedOnScreen()) { notify('Обновление готово. Заверши текущий ввод и повтори.'); return; }
+    location.reload();
+  } finally { shellUpdating=false; }
+}
+
+let refreshBusy = false;
 async function refresh() {
-  if (!state?.trip || dialog.open || writes || document.hidden || app.contains(document.activeElement) && document.activeElement.matches('input:not([readonly])')) return;
+  if (refreshBusy || !navigator.onLine || !state?.trip || dialog.open || writes || document.hidden || app.contains(document.activeElement) && document.activeElement.matches('input:not([readonly])')) return;
   if(cloud && offlineKey && offlineDoc) { void syncOffline(); return; }
   const previous = state;
+  refreshBusy=true;
   try {
     const next = await api('trip');
     if (state !== previous || dialog.open || writes) return;
@@ -2554,13 +2657,22 @@ async function refresh() {
     }
   } catch (error) {
     if (error.status === 401 && state === previous && !writes) { if (cloud) clearSession(); state = { setup: false }; render(); }
-  }
+  } finally { refreshBusy=false; }
 }
 
-setInterval(refresh, cloud ? 15_000 : 4000);
-document.addEventListener('visibilitychange', refresh);
+let refreshTimer;
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  if (!document.hidden && navigator.onLine) refreshTimer=setTimeout(async()=>{
+    await refresh();
+    scheduleRefresh();
+  },cloud ? 15_000 : 4000);
+}
+scheduleRefresh();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); scheduleRefresh(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) {void loadWeather();void refreshRates().catch(()=>{});} });
 window.addEventListener('online', () => {
+  scheduleRefresh(); void refresh();
   paintSync();
   for (const img of document.querySelectorAll('img[data-photo-error]')) void hydratePhoto(img);
   if (bootFailed) void connectTrip();
@@ -2569,7 +2681,7 @@ window.addEventListener('online', () => {
   void updateDashboardQuote(true).catch(() => {});
   void refreshRates().catch(() => {});
 });
-window.addEventListener('offline', () => { paintSync(); paintConverter(); });
+window.addEventListener('offline', () => { scheduleRefresh(); paintSync(); paintConverter(); });
 let lastDubaiDate=today();
 setInterval(() => { if (state?.trip && ['home','route'].includes(page())) {const date=today();if(date!==lastDubaiDate&&!dialog.open){lastDubaiDate=date;render();}void loadWeather();void refreshRates().catch(()=>{});} }, 60000);
 let bootFailed = false, connecting = false;
@@ -2598,8 +2710,4 @@ async function connectTrip() {
  } finally { connecting = false; }
 }
 await connectTrip();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('./sw.js', appRoot),{updateViaCache:'none'}).then(reg=>{reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker||!navigator.serviceWorker.controller)return;worker.addEventListener('statechange',()=>{if(worker.state==='activated')notify('Новая версия готова · Профиль → Проверить обновления');});});}).catch(() => {});
-
-// Prevent accidental page zoom while leaving Leaflet touch gestures intact.
-for(const type of ['gesturestart','gesturechange'])document.addEventListener(type,e=>{if(!e.target.closest?.('.leaflet-viewport'))e.preventDefault();},{passive:false});
-let lastPageTouch=0;document.addEventListener('touchend',e=>{if(e.target.closest?.('.leaflet-viewport,input,textarea,select,button,a,label')){lastPageTouch=0;return;}const now=Date.now();if(now-lastPageTouch<300&&e.cancelable)e.preventDefault();lastPageTouch=now;},{passive:false});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register(new URL('./sw.js', appRoot),{updateViaCache:'none'}).then(reg=>{reg.addEventListener('updatefound',()=>{const worker=reg.installing;if(!worker||!navigator.serviceWorker.controller)return;worker.addEventListener('statechange',()=>{if(worker.state==='installed')notify('Доступна новая версия · Профиль → Проверить обновления');});});}).catch(() => {});
