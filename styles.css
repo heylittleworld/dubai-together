@@ -1629,3 +1629,27 @@ main.shell:not([data-section=map]) { padding-bottom: var(--dock-clearance); }
 .settlement-row .row-arrow { display:grid; place-items:center; }
 .settlement-row .row-arrow svg { width:16px; height:16px; }
 #app[data-section=expenses] .finance-history .chips { margin-bottom:11px; }
+
+/* v7.9.3: edge-to-edge artwork, personal spending limits, consistent map actions. */
+.brand-icon { padding:0; border:0; background:transparent; }
+.brand-icon img { border-radius:inherit; width:100%;height:100%;object-fit:cover; }
+.finance-limits .personal-cards { margin-top:4px; }
+.personal-limit-card { display:flex; flex-direction:column; gap:5px; }
+.personal-limit-head { display:flex; align-items:center; gap:6px; min-width:0; }
+.personal-limit-head strong { overflow-wrap:anywhere; min-width:0; }
+.personal-limit-head .person-avatar { width:27px;height:27px; }
+.personal-limit-spent { font-size:1.04rem; overflow-wrap:anywhere; }
+.personal-limit-caption { margin:0; font-size:.75rem; line-height:1.4; }
+.personal-limit-progress { display:block; appearance:none; -webkit-appearance:none; width:100%;height:7px; border:0; border-radius:99px; overflow:hidden; background:#e9e1ef; }
+.personal-limit-progress::-webkit-progress-bar { background:#e9e1ef; border-radius:99px; }
+.personal-limit-progress::-webkit-progress-value { background:#408b71; border-radius:99px; }
+.personal-limit-progress::-moz-progress-bar { background:#408b71; border-radius:99px; }
+.personal-limit-progress.near::-webkit-progress-value { background:#b78029; }
+.personal-limit-progress.near::-moz-progress-bar { background:#b78029; }
+.personal-limit-progress.over::-webkit-progress-value { background:#b64a70; }
+.personal-limit-progress.over::-moz-progress-bar { background:#b64a70; }
+.personal-limit-caption.near { color:#805515; }
+.personal-limit-caption.over { color:#9b2f59; }
+.actions .navigator-button { display:inline-flex; justify-content:center; align-items:center; gap:5px; min-height:44px; text-decoration:none; white-space:normal; text-align:center; }
+.navigator-button .ui-icon { width:16px; height:16px; flex:none; }
+@media (max-width:350px) { .finance-limits .personal-cards { grid-template-columns:1fr; } }

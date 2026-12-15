@@ -14,12 +14,12 @@ s=s.replace("const page = () => { const name = location.hash.slice(1).split('/')
 s=s.replace('async function loadWeather() {','async function loadWeather() { return;')
 img='data:image/png;base64,'+base64.b64encode((root/'icon-192.png').read_bytes()).decode();s=s.replace('./icon-192.png',img)
 s+="\n"+'''const base=structuredClone(initialTripForFixture);
-base.settings={...base.settings,name:'Dubai Together',start:'2026-12-18',end:'2026-12-21',names:['Dashaa','Mashaa'],budget:4000,personal:[2000,2000],rates:{AED:1,RUB:.0445,USD:3.6725},ratesMode:'manual'};
+base.settings={...base.settings,name:'Dubai Together',start:'2026-12-18',end:'2026-12-21',names:['Dashaa','Mashaa'],budget:4000,personal:[450,2000],rates:{AED:1,RUB:.0445,USD:3.6725},ratesMode:'manual'};
 const record=(id,title,date)=>({id,title,date,note:'',files:[]});
 base.expenses=[{...record('e1','Отель','2026-12-18'),currency:'RUB',amount:21000,rate:.0445,payer:0,share:50,category:'Проживание'},{...record('e2','Ресторан','2026-12-18'),currency:'AED',amount:100,rate:1,payer:1,share:50,category:'Еда'}];
 base.route=[{...record('r1','Неоплаченный план','2026-12-18'),time:'10:00',address:'',link:'',price:200,travel:'',done:false}];
 base.wish=[{...record('w1','Dubai Mall',''),category:'shopping',address:'Dubai',location:{lat:25.19705,lng:55.27871},reviews:[null,null],link:'',price:null}];
-state={slot:0,trip:base,joined:true};window.fixtureShow=(p)=>{fixturePage=p;render();};window.fixtureShow('home');
+state={slot:0,trip:base,joined:true};window.fixtureShow=(p)=>{fixturePage=p;render();};window.fixtureOpenRecord=(type,id)=>openRecord(type,id);window.fixtureEdit=(type,id)=>openEditor(type,id);window.fixtureShow('home');
 '''
 s="import {initialTrip as initialTripForFixture} from '"+uri('model.mjs')+"';\n"+s
 html=(root/'index.html').read_text();html=re.sub(r'<script[^>]*>.*?</script>','',html,flags=re.S);html=re.sub(r'<link[^>]*>','',html).replace('./icon-192.png',img)
@@ -33,6 +33,33 @@ with sync_playwright() as pw:
  page.wait_for_function("typeof window.fixtureShow==='function'",timeout=5000)
  assert page.locator('.budget-panel').get_by_text('Прогноз на поездку').count()==0
  assert page.locator('.brand-icon img').evaluate('e=>e.complete && e.naturalWidth===192')
+ # Verify the actual rendered dashboard limits, narrow-screen layout and settings editor.
+ limits=page.locator('.finance-limits')
+ assert limits.count()==1 and limits.locator('progress').count()==2
+ assert limits.locator('.personal-limit-progress.over').count()==1
+ assert limits.get_by_text('Сверх лимита',exact=False).count()==1
+ for w in [320,375,390,430]:
+  page.set_viewport_size({'width':w,'height':844});page.wait_for_timeout(70)
+  assert limits.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+  assert limits.locator('.personal-limit-card').count()==2
+ page.set_viewport_size({'width':390,'height':844})
+ limits.scroll_into_view_if_needed()
+ if os.environ.get('DUBAI_LIMITS_SCREENSHOT'): limits.screenshot(path=os.environ['DUBAI_LIMITS_SCREENSHOT'])
+ limits.get_by_role('button',name='Настроить').click()
+ assert page.locator('input[name="personal0"]').input_value()=='450'
+ assert page.locator('input[name="personal1"]').input_value()=='2000'
+ page.locator('#close-editor').click()
+ page.evaluate("window.fixtureEdit('expenses','e1')")
+ assert page.locator('select[name="share"]').input_value()=='50'
+ assert page.locator('select[name="share"] option').count()==3
+ page.locator('#close-editor').click()
+ page.evaluate("window.fixtureOpenRecord('wish','w1')")
+ nav=page.locator('.place-view-actions .navigator-button')
+ assert nav.count()==1
+ assert nav.evaluate('e=>{const s=getComputedStyle(e);return s.textDecorationLine==="none"&&e.getBoundingClientRect().height>=44&&["flex","inline-flex"].includes(s.display);}')
+ assert nav.get_attribute('href').startswith('https://')
+ page.locator('#close-editor').click()
+ print('PASS dashboard limits, responsive cards, settings, simplified expense ownership, styled navigator link',flush=True)
  page.evaluate("window.fixtureShow('expenses')")
  assert page.locator('.settlement-row').count()==2
  for w in [320,375,390,430]:

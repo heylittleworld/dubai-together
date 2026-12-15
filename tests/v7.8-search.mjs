@@ -77,8 +77,8 @@ try {
   assert.deepEqual(buckets,['places:0','assistant:0']);
   legacy=false;
   const headers=(await search()).headers;
-  assert.equal(headers['X-Dubai-Release'],'7.9.2');
-  assert.equal(headers['X-Dubai-Build'],'28');
+  assert.equal(headers['X-Dubai-Release'],'7.9.3');
+  assert.equal(headers['X-Dubai-Build'],'29');
   assert.equal(buckets.at(-1),'places:0');
   databasePermissionDenied=true;
   const length=buckets.length;

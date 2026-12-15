@@ -112,7 +112,7 @@ async function routeRequest(event, headers, method) {
   if (method === 'POST' && route === 'assistant') {
     const { prompt, mode, context, history } = requestJson(event, headers, 12000);
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 1000) throw failure(400, 'Опиши задачу в 1000 символах или короче.');
-    if ((assistantConfigured() || ['web','places','auto'].includes(mode)) && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
+    if ((assistantConfigured() || ['web','places','auto','place-details'].includes(mode)) && !await takeLimit('assistant:' + active.slot, 16, 3600)) {
       throw failure(429, 'Лимит помощника исчерпан. Попробуй позже или открой форму добавления.');
     }
     const date = state.trip.settings.start || new Date().toISOString().slice(0, 10);
@@ -186,7 +186,7 @@ export async function handle(event) {
   const headers = Object.fromEntries(Object.entries(event.headers || {}).map(([key, value]) => [key.toLowerCase(), value]));
   const allowedOrigin = process.env.DUBAI_APP_ORIGIN;
   const originOK = allowedOrigin && headers.origin === allowedOrigin;
-  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.9.2', 'X-Dubai-Build': '28' };
+  const baseHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin', 'X-Dubai-Release': '7.9.3', 'X-Dubai-Build': '29' };
   if (originOK) baseHeaders['Access-Control-Allow-Origin'] = allowedOrigin;
   try {
     if (!originOK) throw failure(403, 'Адрес приложения не разрешён.');

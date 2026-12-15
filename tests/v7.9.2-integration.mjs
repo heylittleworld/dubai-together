@@ -12,7 +12,7 @@ trip.settings={...trip.settings,names:['Даша','Маша'],rates:{AED:1,RUB:.
 const record=(title,amount,currency,payer)=>({id:randomUUID(),title,date:'2026-12-18',amount,currency,payer,share:50,rate:trip.settings.rates[currency],category:'Проживание',note:'',files:[]});
 trip.route=[{id:randomUUID(),price:200,share:50}];
 const f0=finances(trip,'AED');assert.equal(f0.total,0);assert.equal(forecast(trip).pending.reduce((a,b)=>a+b,0),20000);
-const args={trip:()=>trip,expenseEquivalent,displayCurrency:()=> 'AED',missingFX:a=>Object.keys(a).length>0,panel:(_,body)=>body,iconBadge:()=>'',paidBreakdown:()=>'',exchangeWarning:a=>Object.keys(a).length?'NO_RATE':'',subtotal:(v,e,a)=>Object.keys(a).length&&!v?'NO_RATE':String(v),displayMinor:v=>String(v),fils:v=>String(v),toFils:(v,r)=>v*r*100,escape:String,displayedTotal:v=>String(v),button:()=>''};
+const args={trip:()=>trip,expenseEquivalent,finances,avatar:()=>'',displayCurrency:()=> 'AED',missingFX:a=>Object.keys(a).length>0,panel:(_,body)=>body,iconBadge:()=>'',paidBreakdown:()=>'',exchangeWarning:a=>Object.keys(a).length?'NO_RATE':'',subtotal:(v,e,a)=>Object.keys(a).length&&!v?'NO_RATE':String(v),displayMinor:v=>String(v),fils:v=>String(v),toFils:(v,r)=>v*r*100,escape:String,displayedTotal:v=>String(v),button:()=>''};
 const ui=new Function(...Object.keys(args),extract('function budget(finance)','// Public weather')+'\nreturn {budget,personalBudget};')(...Object.values(args));
 assert(ui.budget(f0).includes('До общего лимита осталось 100000'));
 assert(!ui.budget(f0).includes('Прогноз на поездку'));assert(!ui.budget(f0).includes('Ещё запланировано'));assert(!ui.personalBudget(f0).includes('прогноз'));
@@ -29,7 +29,7 @@ const css=read('public/styles.css');assert(css.includes('.finance-history .chips
 for(const prefix of ['', 'public/']) {
  const map=read(prefix+(prefix?'map.mjs':'map.js'));
  for(const name of ['leaflet.css','leaflet.js']){const hash=createHash('sha256').update(read(prefix+'vendor/'+name,null)).digest('base64');assert(map.includes('sha256-'+hash));}
- assert(read(prefix+'sw.js').includes("'v28'"));assert(read(prefix+'sw.js').includes('favicon-32.png'));
+ assert(read(prefix+'sw.js').includes("'v29'"));assert(read(prefix+'sw.js').includes('favicon-32.png'));
  for(const [name,size] of [['icon-192.png',192],['icon-512.png',512],['apple-touch-icon.png',180],['favicon-32.png',32]]){const png=read(prefix+name,null);assert.equal(png.readUInt32BE(16),size);assert.equal(png.readUInt32BE(20),size);}
  assert(read(prefix+'index.html').includes('favicon-32.png'));
 }

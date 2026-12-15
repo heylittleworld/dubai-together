@@ -75,6 +75,7 @@ const wikiCategories = [
   ['landmark', /skyscraper|tower|monument|небоскрёб|небоскреб|башня/i],
   ['museum', /museum|gallery|музей|галерея/i],
   ['beach', /beach|пляж/i], ['hotel', /hotel|отель/i], ['park', /public park|городской парк/i],
+  ['viewpoint', /observation deck|viewpoint|смотровая площадка/i], ['transport', /metro station|railway station|airport|станция метро|аэропорт/i], ['wellness', /\bspa\b|wellness|спа/i],
 ];
 const referenceCache = new Map();
 
@@ -146,12 +147,13 @@ async function entityPhotos(entity) {
   return [...(await commonsPhotos(files)).values()];
 }
 
-async function verifiedPhoto(photos) {
+async function verifiedPhoto(photos,deadline=Date.now()+10000) {
   for (const candidate of photos.filter(validPlacePhoto)) {
     const {originalUrl,...photo}=candidate;
     for (const url of new Set([photo.url,originalUrl].filter(Boolean))) {
+      if(Date.now()>=deadline)return;
       try {
-        const response=await fetch(url,{headers:wikiHeaders,method:'HEAD',redirect:'error',signal:AbortSignal.timeout(3500)});
+        const response=await fetch(url,{headers:wikiHeaders,method:'HEAD',redirect:'error',signal:AbortSignal.timeout(Math.max(1,Math.min(3500,deadline-Date.now())))});
         if(response.ok && rasterTypes.has(response.headers.get('content-type')?.split(';')[0])
           && Number(response.headers.get('content-length'))<=2*1024*1024) return {...photo,url};
       } catch { /* the next verified Commons candidate may still be available */ }
@@ -159,23 +161,33 @@ async function verifiedPhoto(photos) {
   }
 }
 
+// Optional reference/photo lookup must never discard the already found coordinates.
+async function beforeDeadline(promise,deadline,fallback) {
+  let timer;
+  try {return await Promise.race([Promise.resolve(promise).catch(()=>fallback),new Promise(resolve=>{timer=setTimeout(()=>resolve(fallback),Math.max(0,deadline-Date.now()));})]);}
+  finally {clearTimeout(timer);}
+}
 export async function placeWithPhoto(place) {
   const {entity, photo:initial, ...result}=place;
+  const deadline=Date.now()+12000;
   let same;
-  try {
-    const {results}=await cachedReference(place.title,false);
-    same=results.find(item=>placeKey(item.title)===placeKey(place.title) && item.location && place.location
+  const initialVerified=await verifiedPhoto([initial],deadline);
+  if(!initialVerified && Date.now()<deadline) {
+    const reference=await beforeDeadline(cachedReference(place.title,false),deadline,null);
+    same=reference?.results?.find(item=>placeKey(item.title)===placeKey(place.title) && item.location && place.location
       && Math.hypot(item.location.lat-place.location.lat,item.location.lng-place.location.lng)<0.012);
-  } catch { /* keep geocoder data when Wikipedia is unavailable */ }
+  }
   const inferred = new Map([
     ['Ferrari World','entertainment'],['Dubai Mall','shopping'],['Burj Khalifa','landmark'],
+    ['Museum of the Future','museum'],['Ain Dubai','entertainment'],
   ]).get(placeName(place.title));
   result.title = same?.title || placeName(place.title);
   result.note = same?.note || place.note || '';
   result.category = inferred || (validPlaceCategory(place.category) && place.category!=='other' ? place.category : same?.category)
     || wikiCategories.find(([,match])=>match.test(result.title))?.[0] || 'other';
-  const photo=await verifiedPhoto([initial,same?.photo])
-    || await verifiedPhoto(await entityPhotos(same?.entity || entity).catch(()=>[]));
+  let photo=initialVerified;
+  if(!photo && Date.now()<deadline)photo=await verifiedPhoto([same?.photo],deadline);
+  if(!photo && Date.now()+1000<deadline){const candidates=await beforeDeadline(entityPhotos(same?.entity || entity),deadline,[]);photo=await verifiedPhoto(candidates,deadline);}
   return photo ? {...result,photo} : result;
 }
 
