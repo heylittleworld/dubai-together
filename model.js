@@ -32,15 +32,23 @@ export function allExpenses(trip) {
   return [...trip.expenses, ...trip.bookings.filter(item => item.paid && item.amount > 0)];
 }
 
-export const minor = amount => Math.round(Number(amount) * 100);
+// Mirrors toFils() rounding: EPSILON corrects IEEE 754 truncation of .005 etc.
+// Without this, minor(1.005)=100 while toFils(1.005,1)=101 — see audit F1.1.
+export const minor = amount => Math.round((Number(amount) + Number.EPSILON) * 100);
 
 function firstShare(total, share) {
   // Shares are entered in hundredths of one percent. The second share gets the remainder.
-  return Math.floor((total * Math.round(share * 100) + 5000) / 10000);
+  // Guard against undefined/NaN share so forecast() cannot poison the budget — see audit F1.4.
+  const safe = Number.isFinite(share) ? share : 50;
+  return Math.floor((total * Math.round(safe * 100) + 5000) / 10000);
 }
 
+// Returns 0 (instead of Infinity/NaN) when the display currency has no rate yet — see audit F1.2.
 export function expenseEquivalent(item, currency, rates) {
-  return item.currency === currency ? minor(item.amount) : minor(item.amount) * item.rate / rates[currency];
+  if (item.currency === currency) return minor(item.amount);
+  const rate = rates[currency];
+  if (!rate) return 0;
+  return minor(item.amount) * item.rate / rate;
 }
 
 export function finances(trip, currency = 'AED') {
