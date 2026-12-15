@@ -19,7 +19,7 @@ await mkdir(join(pages, 'vendor'), { recursive: true });
 await Promise.all(['leaflet.js','leaflet.css','LEAFLET-LICENSE.txt'].map(file=>copyFile(join(root,'public','vendor',file),join(pages,'vendor',file))));
 await cp(join(root,'public','vendor','images'),join(pages,'vendor','images'),{recursive:true});
 const assets = ['styles.css', 'manifest.webmanifest', 'icon.svg', 'dubai-skyline.webp',
-  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
+  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
 await Promise.all(assets.map(asset => copyFile(join(root, 'public', asset), join(pages, asset))));
 for (const file of ['index.html', 'sw.js', 'app.mjs', 'model.mjs', 'import.mjs', 'map.mjs', 'assistant-input.mjs']) {
   const content = await readFile(join(root, 'public', file), 'utf8');

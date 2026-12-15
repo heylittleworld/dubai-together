@@ -1,0 +1,53 @@
+import pathlib, re, base64, json, os
+from playwright.sync_api import sync_playwright
+root=pathlib.Path(__file__).resolve().parents[1]/'public'
+modules={}
+def uri(name):
+ if name in modules:return modules[name]
+ s=(root/name).read_text()
+ s=re.sub(r"from '\./([^']+)'",lambda m:"from '"+uri(m[1])+"'",s)
+ modules[name]='data:text/javascript;base64,'+base64.b64encode(s.encode()).decode();return modules[name]
+s=(root/'app.mjs').read_text();s=re.sub(r"from '\./([^']+)'",lambda m:"from '"+uri(m[1])+"'",s)
+s=s.replace("new URL('./', import.meta.url)","new URL('https://fixture.invalid/')").replace("const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);","const local = true;").replace('const cloud = Boolean(cloudFunctionUrl);','const cloud = false;')
+s=s[:s.index('let refreshBusy = false;')]
+s=s.replace("const page = () => { const name = location.hash.slice(1).split('/')[0]; return pages.has(name) ? name : 'home'; };","let fixturePage='home'; const page=()=>fixturePage;")
+s=s.replace('async function loadWeather() {','async function loadWeather() { return;')
+img='data:image/png;base64,'+base64.b64encode((root/'icon-192.png').read_bytes()).decode();s=s.replace('./icon-192.png',img)
+s+="\n"+'''const base=structuredClone(initialTripForFixture);
+base.settings={...base.settings,name:'Dubai Together',start:'2026-12-18',end:'2026-12-21',names:['Dashaa','Mashaa'],budget:4000,personal:[2000,2000],rates:{AED:1,RUB:.0445,USD:3.6725},ratesMode:'manual'};
+const record=(id,title,date)=>({id,title,date,note:'',files:[]});
+base.expenses=[{...record('e1','Отель','2026-12-18'),currency:'RUB',amount:21000,rate:.0445,payer:0,share:50,category:'Проживание'},{...record('e2','Ресторан','2026-12-18'),currency:'AED',amount:100,rate:1,payer:1,share:50,category:'Еда'}];
+base.route=[{...record('r1','Неоплаченный план','2026-12-18'),time:'10:00',address:'',link:'',price:200,travel:'',done:false}];
+base.wish=[{...record('w1','Dubai Mall',''),category:'shopping',address:'Dubai',location:{lat:25.19705,lng:55.27871},reviews:[null,null],link:'',price:null}];
+state={slot:0,trip:base,joined:true};window.fixtureShow=(p)=>{fixturePage=p;render();};window.fixtureShow('home');
+'''
+s="import {initialTrip as initialTripForFixture} from '"+uri('model.mjs')+"';\n"+s
+html=(root/'index.html').read_text();html=re.sub(r'<script[^>]*>.*?</script>','',html,flags=re.S);html=re.sub(r'<link[^>]*>','',html).replace('./icon-192.png',img)
+css=(root/'styles.css').read_text();css=css.replace('url("./dubai-skyline.webp")','url(data:image/webp;base64,'+base64.b64encode((root/'dubai-skyline.webp').read_bytes()).decode()+')')
+with sync_playwright() as pw:
+ browser=pw.chromium.launch(**({'executable_path':os.environ['CHROMIUM_PATH']} if os.environ.get('CHROMIUM_PATH') else {}),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+ page=browser.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True)
+ page.route('**/*',lambda route:route.abort() if route.request.url.startswith(('http://','https://')) else route.continue_())
+ errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
+ page.set_content(html);page.add_style_tag(content=css);page.add_style_tag(content=(root/'vendor/leaflet.css').read_text());page.add_script_tag(content=(root/'vendor/leaflet.js').read_text());page.add_script_tag(type='module',content=s)
+ page.wait_for_function("typeof window.fixtureShow==='function'",timeout=5000)
+ assert page.locator('.budget-panel').get_by_text('Прогноз на поездку').count()==0
+ assert page.locator('.brand-icon img').evaluate('e=>e.complete && e.naturalWidth===192')
+ page.evaluate("window.fixtureShow('expenses')")
+ assert page.locator('.settlement-row').count()==2
+ for w in [320,375,390,430]:
+  page.set_viewport_size({'width':w,'height':844});page.wait_for_timeout(100)
+  dims=page.evaluate('''() => {let filters=document.querySelector('.finance-history .chips').getBoundingClientRect();let card=document.querySelector('.finance-history .ledger-entry').getBoundingClientRect();return {w:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,gap:card.top-filters.bottom};}''')
+  assert dims['scroll']<=dims['w']+1,dims;assert dims['gap']>=9,dims
+  print('PASS mobile width and filter gap',w,dims,flush=True)
+ page.set_viewport_size({'width':390,'height':844});page.locator('.settlement-row[data-currency="AED"]').click()
+ assert page.locator('select[name="payer"]').input_value()=='0';assert page.locator('select[name="currency"]').input_value()=='AED';assert page.locator('input[name="apply-AED"]').is_checked()
+ assert page.locator('#close-editor').evaluate('''b=>{let s=b.querySelector('svg'),x=b.getBoundingClientRect(),y=s.getBoundingClientRect();return Math.abs(x.x+x.width/2-y.x-y.width/2)<1 && Math.abs(x.y+x.height/2-y.y-y.height/2)<1;}''')
+ page.locator('#close-editor').click();page.locator('.settlement-row[data-currency="RUB"]').click()
+ assert page.locator('select[name="payer"]').input_value()=='1';assert page.locator('select[name="currency"]').input_value()=='RUB';assert page.locator('input[name="apply-RUB"]').is_checked()
+ page.locator('#close-editor').click();print('PASS debt directions/currencies and centered close',flush=True)
+ page.locator('#settlement').scroll_into_view_if_needed()
+ page.evaluate("window.fixtureShow('map')");page.wait_for_function("window.L?.version==='1.9.4' && !!document.querySelector('.leaflet-marker-pane .leaflet-marker-icon')",timeout=5000)
+ print('PASS offline browser fixture with real Leaflet library and map marker; tiles intentionally blocked',flush=True)
+ print('JS errors:',errors,flush=True);assert not errors,errors
+ browser.close()

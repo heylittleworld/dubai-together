@@ -38,7 +38,8 @@ export function markerData(markers){return {type:'FeatureCollection',features:ma
 export function rasterStyle(){return {version:8,sources:{osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,maxzoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}},layers:[{id:'background',type:'background',paint:{'background-color':'#e5e9e9'}},{id:'osm',type:'raster',source:'osm',paint:{'raster-fade-duration':0}}]};}
 // Leaflet uses DOM raster tiles instead of WebGL. This avoids dependence on GPU context creation.
 let loading;
-const ASSET_HASH={js:'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',css:'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='};
+// Both verified CSS line-ending variants: Git LF and upstream CRLF. JS remains pinned.
+const ASSET_HASH={js:'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',css:'sha256-M3v8pcq9A7OYFbJwD+vis7ft9VkhxZzUn4jssyghIwM= sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='};
 function loadAsset(kind,url){return new Promise((resolve,reject)=>{
   const node=element(kind==='css'?'link':'script','');
   if(kind==='css'){node.rel='stylesheet';node.href=url;}else node.src=url;

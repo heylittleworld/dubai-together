@@ -1,4 +1,4 @@
-import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, forecast, expenseEquivalent, expenseTotals, validTransferChanges, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.mjs';
+import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, expenseEquivalent, expenseTotals, validTransferChanges, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.mjs';
 import { bookingDraft, isFood, planDraft } from './import.mjs';
 import { cloudFunctionUrl } from './config.mjs';
 import { locationFromLink, mountMap, validLocation } from './map.mjs';
@@ -46,7 +46,7 @@ const iconPaths = {
   calendar: 'M7 3v4m10-4v4M3 10h18M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm3 10h1m6 0h1',
   bed: 'M3 18V5m18 13v-6H3m0 4h18M10 8h7a4 4 0 0 1 4 4M6 9h1',
   wallet: 'M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8m0 4h-5a2 2 0 0 0 0 4h5',
-  plane: 'm3 13 7 1 4 7 2-1-2-8 5-5c3-3 1-5-2-2l-5 5-8-2-1 2 5 3',
+  plane: 'M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z',
   pin: 'M20 10c0 5-8 11-8 11s-8-6-8-11a8 8 0 1 1 16 0zM12 7a3 3 0 1 0 0 6 3 3 0 1 0 0-6z',
   map: 'm3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zm6-3v15m6-12v15',
   transfer: 'M3 8h17m-4-4 4 4-4 4m5 4H4m4-4-4 4 4 4',
@@ -712,8 +712,9 @@ function settlementCard(finance) {
     ${iconBadge('transfer', 'yellow')}<h2>Взаиморасчёты</h2>
     ${button('Записать перевод', 'edit', 'primary', actionData('transfers'))}</div>
     ${rows.length ? `<ul class="settlement-balances">${rows.map(({currency, amount, payer}) => `
-      <li><span class="settlement-direction">${avatar(trip().settings.names[payer],payer)}<span>${escape(direction(payer))}</span>${avatar(trip().settings.names[1-payer],1-payer)}</span>
-      <strong>${displayMinor(amount,currency)}</strong></li>`).join('')}</ul>` : '<p>Вы рассчитались</p>'}
+      <li><button type="button" class="settlement-row" data-action="edit" data-type="transfers" data-payer="${payer}" data-currency="${currency}" aria-label="Записать перевод: ${escape(direction(payer))} ${displayMinor(amount,currency)}">
+        <span class="settlement-direction">${avatar(trip().settings.names[payer],payer)}<span>${escape(direction(payer))}</span>${avatar(trip().settings.names[1-payer],1-payer)}</span>
+        <strong>${displayMinor(amount,currency)}</strong><span class="row-arrow">${icon('arrow')}</span></button></li>`).join('')}</ul>` : '<p>Вы рассчитались</p>'}
     ${rows.length>1 && debtEquivalent(rows) ? `<p class="meta">${mixed?'Справочная разница':'Справочный эквивалент'} · ${debtEquivalent(rows)}</p>` : ''}
     ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers', finance.legacyUnapplied[item.id])).join('')}</details>` : ''}</section>`;
 }
@@ -787,36 +788,27 @@ function tripDates() {
 }
 
 function budget(finance) {
-  const planned = forecast(trip(), displayCurrency());
   const settings = trip().settings;
   const limit = expenseEquivalent({currency:'AED',amount:settings.budget,rate:1}, displayCurrency(),settings.rates);
-  const pending = planned.pending[0] + planned.pending[1];
-  const projected = finance.total + pending;
-  const rest = limit - projected;
-  const balancedBudget = !missingFX(finance.unconverted) && !missingFX(planned.unconverted);
-  const progress = limit && balancedBudget ? `<progress value="${Math.min(projected, limit)}" max="${limit}" aria-label="Прогноз от общего лимита"></progress>` : '';
+  const rest = limit === null ? null : limit - finance.total;
+  const balancedBudget = !missingFX(finance.unconverted) && limit !== null;
   return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
       <div><span class="meta">Фактические расходы</span><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
     </div>
     ${paidBreakdown(finance)}${exchangeWarning(finance.unconverted)}
-    <div class="budget-projections">
-      <div><span class="meta">Ещё запланировано</span><strong>${subtotal(pending,planned.estimated,planned.unconverted)}</strong></div>
-      <div><span class="meta">Прогноз на поездку</span><strong>${balancedBudget ? displayedTotal(projected,finance.estimated || planned.estimated) : 'Неполный прогноз'}</strong></div>
-    </div>
-    ${exchangeWarning(planned.unconverted)}${progress}
     ${limit && balancedBudget ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + displayMinor(-rest) : 'До общего лимита осталось ' + displayMinor(rest)}</p>` : ''}
     `, '', 'budget-panel');
 }
 
 function personalBudget(finance) {
-  const settings=trip().settings, planned=forecast(trip(), displayCurrency());
+  const settings=trip().settings;
   return panel(iconBadge('wallet')+'Лимиты и доли', `<div class="grid personal-cards">
       ${settings.budget ? `<div class="total-limit"><span class="meta">Общий лимит</span><strong>${fils(toFils(settings.budget,1))}</strong></div>` : ''}
       ${settings.names.map((name,i)=>{
-        const cap=expenseEquivalent({currency:'AED',amount:settings.personal?.[i]||0,rate:1},displayCurrency(),settings.rates), remaining=cap-finance.shares[i]-planned.pending[i];
-        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${displayedTotal(finance.shares[i],finance.estimatedShares[i])}</strong></p>${cap && !missingFX(finance.unconverted) && !missingFX(planned.unconverted)?`<p>Личный лимит · <strong>${displayMinor(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно по прогнозу'} · <strong>${displayMinor(Math.abs(remaining))}</strong></p>`:''}</div>`;
+        const cap=expenseEquivalent({currency:'AED',amount:settings.personal?.[i]||0,rate:1},displayCurrency(),settings.rates), remaining=cap===null?null:cap-finance.shares[i];
+        return `<div><h3>${escape(name)}</h3><p>Доля в расходах · <strong>${displayedTotal(finance.shares[i],finance.estimatedShares[i])}</strong></p>${cap && !missingFX(finance.unconverted)?`<p>Личный лимит · <strong>${displayMinor(cap)}</strong></p><p>${remaining<0?'Выше лимита':'Свободно'} · <strong>${displayMinor(Math.abs(remaining))}</strong></p>`:''}</div>`;
       }).join('')}
-    </div>${planned.unknown ? `<p class="meta finance-unknown">Без цены: ${planned.unknown} · не в прогнозе</p>` : ''}`,button('Настроить','limits-settings','subtle'),'finance-limits');
+    </div>`,button('Настроить','limits-settings','subtle'),'finance-limits');
 }
 
 // Public weather only: no trip records or personal data leave the app.
@@ -917,7 +909,7 @@ function expenseEntry(item, type, unapplied = 0) {
       ${transfer ? iconBadge('transfer', 'yellow') : iconBadge(...(categoryVisual[item.category] || categoryVisual.Другое))}
       <span class="record-copy"><strong>${escape(item.title)}${booking ? ' · Бронь' : ''}</strong>
         <span class="ledger-person person-${item.payer}"><i></i>${escape(detail)}${entryDate ? ' · ' + shortLedgerDate.format(new Date(entryDate + 'T00:00:00Z')) : ''}</span>
-        ${!transfer ? `<span>${format.format(item.share)} / ${format.format(100 - item.share)}</span>` : ''}
+        ${!transfer ? `<span>${format.format(item.share ?? 50)} / ${format.format(100 - (item.share ?? 50))}</span>` : ''}
       </span><span class="record-value"><strong>${money(item.amount, item.currency)}</strong>
         ${converted ? `<small>${converted}</small>` : ''}</span>
     </button>
@@ -934,7 +926,7 @@ function expenses(finance) {
     ...trip().bookings.filter(item => item.paid && item.amount > 0).map(item => ({ ...item, date: item.paidDate || item.date, type: 'bookings' })),
   ];
   const history = sorted(entries).reverse();
-  const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : item.share > 0 && item.share < 100));
+  const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : (item.share ?? 50) > 0 && (item.share ?? 50) < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
   const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
   const limit = expenseEquivalent({currency:'AED',amount:trip().settings.budget,rate:1}, displayCurrency(),trip().settings.rates);
@@ -1041,15 +1033,10 @@ function itinerary() {
       <span>${day(date).split(',')[0]}</span><strong>${Number(date.slice(8))}</strong><span class="day-dots" aria-label="${dayEntries(date).length} записей">${dayEntries(date).slice(0,4).map(entry => `<i class="tone-${entry.visual[1]}"></i>`).join('') || '<i class="no-event"></i>'}</span></button>`).join('')}</div>` : '';
   const timeline = selectedDay ? (() => {
     const date = selectedDay;
-    const events = sorted(trip().route.filter(item => item.date === date));
     const records = trip().expenses;
-    const known = events.filter(item => item.price != null && !records.some(expense => expense.routeId === item.id));
     const paidToday = [...records.filter(expense => expense.date === date),
       ...trip().bookings.filter(booking => booking.paid && booking.paidDate === date)];
-    const plannedBookings = trip().bookings.filter(booking => !booking.paid && booking.date === date && (booking.amount || booking.free));
-    const sumDay = items => dayMoney(expenseTotals(items,displayCurrency(),trip().settings.rates));
-    const plan = [...known.map(item=>({amount:item.price,currency:'AED',rate:1})),...plannedBookings];
-    const totals = [paidToday.length ? 'Потрачено · '+sumDay(paidToday) : '', plan.length ? 'В планах · '+sumDay(plan) : ''].filter(Boolean);
+    const totals = paidToday.length ? ['Потрачено · '+dayMoney(expenseTotals(paidToday,displayCurrency(),trip().settings.rates))] : [];
     const entries = dayEntries(date);
     return `<section class="day" id="day-${date}" tabindex="-1"><div class="panel club-day-panel">
       <div class="section-head"><div class="day-title"><h2>${day(date)}</h2><p class="meta">${entries.length} событий</p></div><div class="day-head-pills"><span class="day-number">${dates.indexOf(date)+1} / ${dates.length}</span><span data-weather="${escape(date)}" ${weatherHTML(date)?'':'hidden'}>${weatherHTML(date)}</span></div></div>
@@ -1311,7 +1298,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.8 · сборка 27',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.2 · сборка 28',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -1326,7 +1313,7 @@ function render() {
   profile.setAttribute('aria-label', 'Профиль');
   assistantButton.hidden = !state?.trip;
   document.querySelector('#global-search-button').hidden = !state?.trip;
-  document.querySelector('.brand-icon').innerHTML = icon('plane');
+  document.querySelector('.brand-icon').innerHTML = '<img src="./icon-192.png" alt="" draggable="false">';
   assistantButton.innerHTML = icon('spark') + '<span>Помощник</span>';assistantButton.setAttribute('aria-label','Помощник');
   document.querySelector('#close-editor').innerHTML = icon('close');
   profile.className = state?.trip ? 'person-' + state.slot : '';
@@ -2496,7 +2483,10 @@ async function actions(event) {
       const preset = { date: date || (type === 'route' ? trip().settings.start || today() : '') };
       if (food === 'true') preset.food = true;
       if (!id && type === 'transfers') {
-        const first = debtRows(finances(trip()))[0];
+        const debts = debtRows(finances(trip()));
+        const selected = debts.find(row=>String(row.payer)===control.dataset.payer && row.currency===control.dataset.currency);
+        if (control.dataset.currency && !selected) { notify('Задолженность изменилась. Выбери актуальную строку.'); return; }
+        const first = selected || debts[0];
         Object.assign(preset,{title:'Взаиморасчёт', ...(first ? {payer:first.payer,currency:first.currency,defaultDebt:first.currency} : {})});
       }
       openEditor(type, id, preset);

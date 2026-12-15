@@ -8,8 +8,10 @@ const src=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 const collections=['expenses','transfers','route','bookings','wish'];
 const locationOf=item=>validLocation(item.location)?item.location:locationFromLink(item.mapUrl||item.link);
 const foodItem=item=>item.food===true;
+// This helper extraction test does not render icons; category rendering is covered by v7.7-place-categories.
+const markerCategory=item=>({category:item.category||'favorite',categoryIcon:'fixture'});
 const extract=(start,end)=>src.slice(src.indexOf(start),src.indexOf(end,src.indexOf(start)));
-const helpers=new Function('collections','locationOf','foodItem',extract('function searchRecords(t, query)','function openGlobalSearch()')+extract('function allMapMarkers(t)','function mapMarkers()')+'\nreturn {searchRecords,duplicateExpenses,allMapMarkers};')(collections,locationOf,foodItem);
+const helpers=new Function('collections','locationOf','foodItem','markerCategory',extract('function searchRecords(t, query)','function openGlobalSearch()')+extract('function allMapMarkers(t)','function mapMarkers()')+'\nreturn {searchRecords,duplicateExpenses,allMapMarkers};')(collections,locationOf,foodItem,markerCategory);
 const trip=structuredClone(initialTrip);trip.settings.names=['Dashaa','Mashaa'];
 const point={lat:25.198,lng:55.271},wishId=randomUUID(),routeId=randomUUID(),expenseId=randomUUID();
 const wish={id:wishId,title:'Museum of the Future',address:'Dubai',link:'',note:'Проверить билет',date:'',files:[],price:100,location:point,reviews:[null,null]};
@@ -26,7 +28,7 @@ const second=structuredClone(trip);second.wish.push({...wish,id:randomUUID(),tit
 assert.equal(finances(trip).total,10000);
 const before=structuredClone(trip),local=structuredClone(trip),remote=structuredClone(trip);
 const a=randomUUID(),b=randomUUID();local.settings.avatars={0:'data:image/jpeg;base64,AAAA'};remote.settings.avatars={1:'data:image/jpeg;base64,BBBB'};local.settings.checklist={[a]:{title:'Паспорт',done:false}};remote.settings.checklist={[b]:{title:'Зарядка',done:true}};
-const mergePart=extract('function mergeTrips(base, mine, remote)','function paintSync()');
+const mergePart=extract('function mergeTrips(base, mine, remote, prefer = \'local\')','function paintSync()');
 const equalPart=extract('const canonical =','let offlineKey');
 const merge=new Function('collections','validTrip',equalPart+mergePart+'\nreturn mergeTrips;')(collections,validTrip);
 const merged=merge(before,local,remote);assert.equal(merged.conflicts.length,0);assert(validTrip(merged.trip));assert.equal(Object.keys(merged.trip.settings.avatars).length,2);assert.equal(Object.keys(merged.trip.settings.checklist).length,2);

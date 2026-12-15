@@ -191,9 +191,46 @@ export async function nearbyRestaurants(point) {
   return { provider:geoProvider, results:(data.features || []).slice(0,6).map(geoResult).filter(p=>p.title && inEmirates(p.location)) };
 }
 
+// Keep only a public, bounded query; never include private trip context or a full provider response in logs.
+function normalizedWebQuery(value) {
+  if (typeof value !== 'string') return '';
+  return value.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/\s+/gu,' ').trim();
+}
+const braveFields = new Set(['q','count','offset','country','search_lang','ui_lang','safesearch','freshness','result_filter','spellcheck','text_decorations','X-Subscription-Token']);
+const braveCodes = new Set(['VALIDATION','INVALID_PARAMETER','INVALID_REQUEST','SUBSCRIPTION_TOKEN_INVALID','SUBSCRIPTION_TOKEN_MISSING','SUBSCRIPTION_TOKEN_EXPIRED','QUOTA_LIMITED','RATE_LIMITED','INTERNAL','FORBIDDEN','UNAUTHORIZED','NOT_FOUND']);
+async function braveRequest(query, key, minimal = false) {
+  const url = new URL('https://api.search.brave.com/res/v1/web/search');
+  url.searchParams.set('q',query);
+  if (!minimal) url.searchParams.set('count','5');
+  const response = await fetch(url,{headers:{Accept:'application/json','X-Subscription-Token':key},signal:AbortSignal.timeout(9000),redirect:'error'});
+  if (response.ok) return response.json();
+  let code = '', fields = [], upstreamId = '';
+  try {
+    const body = await response.json();
+    const error = body?.error;
+    if (braveCodes.has(error?.code)) code = error.code;
+    if (typeof error?.id==='string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(error.id)) upstreamId = error.id;
+    const details = Array.isArray(error?.meta?.errors) ? error.meta.errors : [];
+    fields = [...new Set(details.flatMap(item=>Array.isArray(item?.loc)?item.loc.filter(field=>braveFields.has(field)):[]))];
+  } catch { /* No untrusted response content enters logs or user messages. */ }
+  console.warn('Dubai Together Brave Search rejected request',{status:response.status,code:code||'UNKNOWN',fields,upstreamId,queryLength:[...query].length,wordCount:query.split(' ').length,minimal});
+  const hint = response.status===422 ? 'Проверь параметры или подписку Brave Search; в журнале функции сохранён код ошибки.'
+    : response.status===401 || response.status===403 ? 'Проверь серверный ключ и доступ Brave Search.'
+    : response.status===429 ? 'Лимит Brave Search исчерпан; повтори позже.' : 'Попробуй повторить позже.';
+  throw Object.assign(fail(502,'Brave Search: HTTP '+response.status+(code?' · '+code:'')+'. '+hint),{upstreamStatus:response.status,upstreamCode:code});
+}
+
 export async function searchWeb(query) {
-  if(!process.env.BRAVE_SEARCH_API_KEY) throw fail(503,'Для веб-поиска нужен серверный BRAVE_SEARCH_API_KEY.');
-  const u=new URL('https://api.search.brave.com/res/v1/web/search');u.searchParams.set('q',query);u.searchParams.set('count','5');
-  const data=await request(u,{headers:{Accept:'application/json','X-Subscription-Token':process.env.BRAVE_SEARCH_API_KEY}});
+  const key=process.env.BRAVE_SEARCH_API_KEY?.trim();
+  if(!key) throw fail(503,'Для веб-поиска нужен серверный BRAVE_SEARCH_API_KEY.');
+  const publicPhrase=normalizedWebQuery(query);
+  if(!publicPhrase || [...publicPhrase].length>200 || publicPhrase.split(' ').length>50) throw fail(400,'Для веб-поиска нужна короткая публичная фраза до 200 символов.');
+  let data;
+  try { data=await braveRequest(publicPhrase,key); }
+  catch(error) {
+    // The documented minimal request only contains q. Retry validation errors once, not auth or rate-limit failures.
+    if (error.upstreamStatus!==422) throw error;
+    data=await braveRequest(publicPhrase,key,true);
+  }
   return (data.web?.results||[]).slice(0,5).map(x=>({title:clean(x.title),url:safeUrl(x.url),snippet:clean(x.description,600)})).filter(x=>x.url);
 }

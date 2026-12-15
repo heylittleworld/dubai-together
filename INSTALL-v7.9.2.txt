@@ -1,0 +1,54 @@
+Dubai Together — v7.9.2 / build 28
+Объединённый патч для Codex v7.8 build 27 (исходный коммит 949750f).
+
+Этот ZIP содержит только изменённые файлы. Не содержит .git, конфигураций, секретов, локальной базы, данных поездки, dist или node_modules. Не применять поверх старой ветки Z.ai. Модель финансов public/model.mjs и model.js осталась побайтно идентичной Codex.
+
+1. Windows PowerShell, по одной команде:
+Set-Location 'D:\Personal\pet_projects\dubai-together'
+git branch --show-current
+git log -1 --oneline
+git status --short
+Убедитесь, что это main на основе сборки 27. Если изменены файлы из PATCH-FILES-v7.9.2.txt, сначала сохраните эти изменения отдельно и сравните, не перезаписывайте вслепую. Посторонние файлы не удалять.
+git branch backup-before-v792-28
+
+2. Скачайте ZIP DubaiTogether_v7_9_2_build28.zip в папку загрузок и распакуйте в существующий проект с заменой файлов:
+Expand-Archive -LiteralPath "$HOME\Downloads\DubaiTogether_v7_9_2_build28.zip" -DestinationPath 'D:\Personal\pet_projects\dubai-together' -Force
+
+3. Проверки:
+node tests/v7.9.2-integration.mjs
+node tests/finance-stress.mjs
+node tests/v7.8-finance.mjs
+node tests/v7.8-search.mjs
+node tests/v7.5-polish.mjs --verify-assets
+node tests/v7-http.mjs
+node tests/v6-offline.mjs
+Не продолжать публикацию, если новые проверки падают. Старый скрипт v7.5-layout.py содержит старую структуру fixture и не использовался; для нового интерфейса добавлен v7.9.2-layout.py (опционально Python/Playwright). В v7-features.mjs обновлены зависимости тестового извлечения функций без ослабления утверждений.
+
+4. Подготовить серверную функцию:
+node prepare-cloud.mjs --server-only
+node --check .\dist\yandex-function\index.js
+Get-Content -Raw -Encoding UTF8 -LiteralPath '.\dist\yandex-function\index.js' | Set-Clipboard
+В Yandex Cloud открыть только dubai-together-api, ID d4evso4itdtaecbnlja9. Не kladovaya-ai. Редактор index.js, Ctrl+A, Ctrl+V, сохранить новую версию. Не менять переменные окружения, секреты, сервисный аккаунт и Supabase.
+Проверка:
+curl.exe -sS -D - -o NUL -H 'Origin: https://heylittleworld.github.io' 'https://functions.yandexcloud.net/d4evso4itdtaecbnlja9?route=session'
+Ожидаются X-Dubai-Release: 7.9.2 и X-Dubai-Build: 28. Если отличается, остановиться и проверить функцию.
+
+5. Публикация фронтенда из main (команды по одной):
+$patchFiles = Get-Content -Encoding UTF8 -LiteralPath '.\PATCH-FILES-v7.9.2.txt'
+git add -- $patchFiles
+git diff --cached --stat
+git commit --only -m "v7.9.2 build 28: merge audit and UI fixes" -- $patchFiles
+git push origin main
+Пуш только после успешного коммита. GitHub Pages должен собрать текущий main. Не выполнять git add . или merge PR #1: полезные изменения уже перенесены.
+Проверить публикацию через https://github.com/heylittleworld/dubai-together/actions и профиль приложения: v7.9.2, сборка 28. Обновить установленное PWA через Профиль → Проверить обновления. Не очищать IndexedDB, localStorage или облачную базу.
+
+6. Что изменилось:
+- Из Z.ai: PNG-иконки, Lucide Plane, 11px отступ фильтров, центрированный крестик, компактный фактический бюджет без прогноза, кликабельные долги с правильным плательщиком и валютой.
+- Из Codex: сохранены точная финансовая модель, проверки переводов, синхронизация, безопасность и офлайн-работа. Непересчитанные расходы не обнуляются. Прогноз исключён из пользовательских итогов, helper в модели сохранён для совместимости.
+- Карта: CSS Leaflet в Git с LF имел SHA-256 M3v8pcq9A7OYFbJwD+vis7ft9VkhxZzUn4jssyghIwM=, а loader принимал только CRLF-хеш. Оба известных хеша разрешены, .gitattributes закрепляет LF, JS SRI сохранён. Локальный Leaflet остаётся, подложки прежние.
+- Brave Search: нормализация запроса, один минимальный повтор после 422, безопасная диагностика статуса/кода/полей без ключей и личных данных. Для известных публичных туристических вопросов о билетах/часах работы формируется короткий английский запрос. Приватный фильтр сохранён. Причина реального HTTP 422 без доступа к API не подтверждена; реальное устранение требует проверки после публикации. Если повторится, в логах функции найти Dubai Together Brave Search rejected request и передать status/code/fields, не передавать секреты.
+- Номер кэша 28, новый favicon включён в manifest/index/build/server/cache; прежняя оболочка v27 сохраняется как в модели Codex. Локальные данные не очищаются.
+
+7. Проверки в изолированной среде:
+14/14 JavaScript-скриптов тестов прошли; стресс-тест 64/64; backend bundle собран, синтаксис проверен; корневые и сгенерированные production app/map/sw/styles совпали; финансовая модель идентична исходнику Codex.
+В браузерном офлайн-fixture Chromium (без сети) проверены ширины 320/375/390/430, отступ 11px, обе валюты и направления в форме перевода, центр крестика, реальный локальный Leaflet и метка. Непосредственный переход браузера на локальный сервер заблокирован политикой среды. Реальная подложка, Brave API с рабочим ключом, физический iPhone, текущая база и пользовательские фотографии не проверены. Миграция Supabase не нужна. Публикация не выполнена автоматически.
