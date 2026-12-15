@@ -1,8 +1,8 @@
 const scope = self.registration.scope;
 const prefix = 'dubai-together-shell-' + new URL(scope).pathname + '-';
-const CACHE = prefix + 'v26';
+const CACHE = prefix + 'v27';
 const SHELL = ['./', './index.html', './styles.css', './app.mjs', './model.mjs', './import.mjs', './config.mjs', './map.mjs', './assistant-input.mjs',
-  './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './dubai-skyline.webp']
+  './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon-32.png', './dubai-skyline.webp']
   .map(path => new URL(path, scope).href);
 
 const MAP_ASSETS = ['./vendor/leaflet.js','./vendor/leaflet.css'].map(path=>new URL(path,scope).href);
