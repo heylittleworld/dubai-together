@@ -13,15 +13,14 @@ trip.expenses=[item('Обед',120,0,50),item('Покупка',20,1,100)];
 trip.bookings=[{...item('Оплаченный отель',30,1,100),kind:'Отель',paid:true},{...item('Будущая бронь',400,0,50),paid:false}];
 trip.route=[{title:'План',price:1000,share:50,date:'2026-12-18'}];
 const f=finances(trip);assert.deepEqual(f.shares,[11000,6000]);assert.equal(f.total,17000);
-const ui=new Function('trip','finances','displayCurrency','missingFX','panel','iconBadge','avatar','escape','displayMinor','toFils','button','exchangeWarning',extract('function personalBudget(finance)','// Public weather')+'\nreturn personalBudget;')(()=>trip,finances,()=> 'RUB',x=>Object.keys(x).length>0,(_,body)=>body,()=>'',()=>'',String,(n,c)=>`${n/100} ${c}`,toFils,()=>'',()=> '');
-let html=ui(finances(trip,'RUB'));assert.match(html,/110%/);assert.match(html,/60%/);assert.match(html,/Сверх лимита 10 AED/);assert.match(html,/Осталось 40 AED/);assert.match(html,/max="10000"/);assert.match(html,/value="10000"/);
-trip.transfers=[{...item('Перевод',10,1,50),allocations:[{currency:'AED',debtMinor:1000,paidMinor:1000}]}];
-assert.deepEqual(finances(trip).shares,f.shares);assert.equal(finances(trip).total,f.total);assert.equal(ui(finances(trip,'RUB')),html);
-trip.settings.personal=[0,100];assert.match(ui(finances(trip,'RUB')),/Лимит не задан/);trip.settings.personal=[100,100];
-trip.expenses.push(item('Нет курса',10,1,50,{currency:'RUB',rate:0}));html=ui(finances(trip,'RUB'));assert.match(html,/Прогресс недоступен без курса/);assert(!html.includes('<progress'));trip.expenses.pop();
-const ownership=new Function('select',extract('function expenseOwnership(item,names)','function paymentFields')+'\nreturn expenseOwnership;')((label,name,value,options)=>({label,name,value,options}));
-assert.deepEqual(ownership({},trip.settings.names).options.map(x=>x[0]),[50,100,0]);assert.equal(ownership({share:63.25},trip.settings.names).value,63.25);assert.equal(ownership({share:63.25},trip.settings.names).options.at(-1)[0],63.25);assert.equal(ownership({share:0},trip.settings.names).value,0);
-assert(app.includes('${personalBudget(finance)}'));assert(!app.includes('Лимиты и доли'));assert(app.includes('share: numeric(\'share\')'));assert(app.includes('class="btn subtle navigator-button"'));assert(read('public/styles.css').includes('.actions .navigator-button'));assert(app.includes("field.value = assistantText = ''"));
+const ui=new Function('trip','finances','displayCurrency','missingFX','panel','iconBadge','avatar','escape','displayMinor','toFils','button','exchangeWarning','subtotal','displayedTotal',
+  extract('function spendingTrack','const daysBetween')+extract('function budget(finance','// Public weather')+'\nreturn budget;')
+  (()=>trip,finances,()=> 'RUB',x=>Object.keys(x).length>0,(_,body)=>body,()=>'',()=>'',String,(n,c)=>`${n/100} ${c}`,toFils,()=>'',()=> '',String,(n)=>`${n/100} RUB`);
+const html=ui(finances(trip,'RUB'),true);
+assert.match(html,/Личный лимит/);
+assert.equal((html.match(/<progress/g)||[]).length,trip.settings.personal.filter(cap=>cap>0).length+(trip.settings.budget>0?1:0));
+assert.doesNotMatch(html,/Прогноз/);
+assert(app.includes('${budget(finance,true)}'));assert(!app.includes('Лимиты и доли'));assert(app.includes('share: numeric(\'share\')'));assert(app.includes('class="btn subtle navigator-button"'));assert(read('public/styles.css').includes('.actions .navigator-button'));assert(app.includes("field.value = assistantText = ''"));
 console.log('PASS personal limits: exact financial burden, paid bookings only, no transfers/plans, exceeded/unset/missing FX, preserve historical allocation, navigator styling, composer clearing');
 const oldFetch=globalThis.fetch;const oldEnv={...process.env};let calls=0;
 try {

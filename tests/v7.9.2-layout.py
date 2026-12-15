@@ -43,13 +43,13 @@ with sync_playwright() as pw:
  for w in [320,375,390,430]:
   page.set_viewport_size({'width':w,'height':844});page.wait_for_timeout(70)
   assert budget.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-  assert budget.locator('.home-budget-person').count()==2
+  assert budget.locator('.budget-person').count()==2
  page.set_viewport_size({'width':390,'height':844})
  page.evaluate("window.fixtureShow('expenses')")
- limits=page.locator('.finance-limits')
- assert limits.count()==1 and limits.locator('progress').count()==2
- assert page.locator('.finance-total .payments-breakdown .paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[93450,10000]
- assert page.locator('.finance-total .overall-budget-progress progress').count()==1
+ limits=page.locator('.budget-detailed')
+ assert limits.count()==1 and limits.locator('.budget-person progress').count()==2
+ assert limits.locator('.budget-paid strong').all_text_contents()==['934,5 AED','100 AED']
+ assert limits.locator('.budget-overall progress').count()==1
  limits.scroll_into_view_if_needed()
  if os.environ.get('DUBAI_LIMITS_SCREENSHOT'): limits.screenshot(path=os.environ['DUBAI_LIMITS_SCREENSHOT'])
  limits.get_by_role('button',name='Настроить').click()

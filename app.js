@@ -712,23 +712,21 @@ function debtEquivalent(rows) {
 function settlementCard(finance) {
   const rows = debtRows(finance);
   const mixed = new Set(rows.map(row => row.payer)).size > 1;
-  return `<section id="settlement" class="panel settlement"><div class="settlement-head">
-    ${iconBadge('transfer', 'yellow')}<h2>Взаиморасчёты</h2>
-    ${button('Записать перевод', 'edit', 'primary', actionData('transfers'))}</div>
+  return panel(iconBadge('transfer', 'yellow')+'Взаиморасчёты', `
     ${rows.length ? `<ul class="settlement-balances">${rows.map(({currency, amount, payer}) => `
       <li><button type="button" class="settlement-row" data-action="edit" data-type="transfers" data-payer="${payer}" data-currency="${currency}" aria-label="Записать перевод: ${escape(direction(payer))} ${displayMinor(amount,currency)}">
         <span class="settlement-direction">${avatar(trip().settings.names[payer],payer)}<span>${escape(direction(payer))}</span>${avatar(trip().settings.names[1-payer],1-payer)}</span>
         <strong>${displayMinor(amount,currency)}</strong><span class="row-arrow">${icon('arrow')}</span></button></li>`).join('')}</ul>` : '<p>Вы рассчитались</p>'}
     ${rows.length>1 && debtEquivalent(rows) ? `<p class="meta">${mixed?'Справочная разница':'Справочный эквивалент'} · ${debtEquivalent(rows)}</p>` : ''}
-    ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers', finance.legacyUnapplied[item.id])).join('')}</details>` : ''}</section>`;
+    ${trip().transfers.length ? `<details><summary>История переводов</summary>${sorted(trip().transfers).reverse().map(item => expenseEntry(item, 'transfers', finance.legacyUnapplied[item.id])).join('')}</details>` : ''}`, button('Записать перевод', 'edit', 'subtle', actionData('transfers')), 'settlement', 'settlement');
 }
 
 function header(title, actions = '') {
   return `<div class="section-head"><h1>${title}</h1><div class="actions">${actions}</div></div>`;
 }
 
-function panel(title, content, action = '', extraClass = '') {
-  return `<section class="panel ${extraClass}"><div class="section-head"><h2>${title}</h2>${action}</div>${content}</section>`;
+function panel(title, content, action = '', extraClass = '', id = '') {
+  return `<section${id ? ` id="${escape(id)}"` : ''} class="panel ${extraClass}"><div class="section-head"><h2>${title}</h2>${action}</div>${content}</section>`;
 }
 
 // User-selected photos stay on this device. No remote image requests.
@@ -770,23 +768,6 @@ function spendingTrack(amounts, percentages, label = '') {
     ? `<span class="person-${i}" data-paid="${amount}">${percentages[i]>=9 ? percentages[i]+'%' : ''}</span>` : '').join('')}</div>`;
 }
 
-function paidBreakdown(finance, kind = 'paid') {
-  const shares = kind === 'shares';
-  const amounts = shares ? finance.shares : finance.paid;
-  const estimated = shares ? finance.estimatedShares : finance.estimatedPaid;
-  const partial = missingFX(finance.unconverted);
-  if (!finance.total && partial) return '';
-  const percentages = finance.total ? [Math.round(amounts[0] / finance.total * 100), 0] : [0, 0];
-  if (finance.total) percentages[1] = 100 - percentages[0];
-  const percentLabel = shares ? (partial ? 'от учтённых трат' : 'от трат') : (partial ? 'от учтённых оплат' : 'от оплат');
-  return `<div class="paid-breakdown ${shares?'shares-breakdown':'payments-breakdown'}">
-    ${spendingTrack(amounts,percentages)}
-    <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
-      ${avatar(name,i)}
-      <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(amounts[i],estimated[i])}</strong><small class="person-percent">${finance.total ? percentages[i]+'% '+percentLabel : 'Нет расходов'}</small></span></div>`).join('')}</div>
-  </div>`;
-}
-
 const daysBetween = (start, end) => Math.round((Date.parse(end) - Date.parse(start)) / 86400000);
 const dayPlural = new Intl.PluralRules('ru');
 const dayCount = number => `${number} ${{ one: 'день', few: 'дня', many: 'дней' }[dayPlural.select(number)]}`;
@@ -800,77 +781,50 @@ function tripDates() {
   return short.formatRange ? short.formatRange(first, last) : short.format(first) + ' — ' + short.format(last);
 }
 
-function budget(finance) {
-  const { names, personal } = trip().settings;
+function budget(finance, detailed = false) {
+  const { names, personal, budget: overall } = trip().settings;
   const { total, shares, estimatedShares, unconverted } = finance;
   const actual = displayCurrency() === 'AED' ? finance : finances(trip(),'AED');
+  const incomplete = missingFX(actual.unconverted);
   const firstPercent = total ? Math.round(shares[0] / total * 100) : 0;
   const percentages = [firstPercent, total ? 100 - firstPercent : 0];
   const trackLabel = total ? names.map((name,i)=>name+' · '+percentages[i]+'%').join(', ') : '';
   return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
-    <div><strong>${subtotal(total,finance.estimated,unconverted)}</strong></div>
+    <div>${detailed ? '<span class="meta">Фактические расходы</span>' : ''}<strong>${subtotal(total,finance.estimated,unconverted)}</strong></div>
     </div>
     ${spendingTrack(shares,percentages,trackLabel ? 'Доли расходов: '+trackLabel : '')}
-    <div class="home-budget-people">${names.map((name,i)=>`<div class="home-budget-person person-${i}">
-      <div class="home-budget-person-head">${avatar(name,i)}<div>
+    <div class="budget-people">${names.map((name,i)=>`<div class="budget-person person-${i}">
+      <div class="budget-person-head">${avatar(name,i)}<div>
         <span class="person-name">${escape(name)}</span>
         <strong>${total || !missingFX(unconverted) ? displayedTotal(shares[i],estimatedShares[i]) : '—'}</strong>
       </div></div>
-      ${homeBudgetLimit(name,actual.shares[i],toFils(personal?.[i]||0,1),actual.estimatedShares[i],missingFX(actual.unconverted))}
+      ${detailed ? `<p class="budget-paid"><span>Оплатила</span> <strong>${total || !missingFX(unconverted) ? displayedTotal(finance.paid[i],finance.estimatedPaid[i]) : '—'}</strong></p>` : ''}
+      ${budgetLimit('Личный лимит',actual.shares[i],toFils(personal?.[i]||0,1),actual.estimatedShares[i],incomplete,
+        {detailed, label:'Лимит '+name})}
     </div>`).join('')}</div>
-    ${exchangeWarning(unconverted)}`, '', 'budget-panel');
+    ${exchangeWarning(unconverted)}
+    ${detailed ? `<div class="budget-overall">
+      ${budgetLimit('Общий лимит',actual.total,toFils(overall||0,1),actual.estimated,incomplete,{detailed:true})}
+    </div>` : ''}`,
+    detailed ? button('Настроить лимиты','limits-settings','subtle') : '',
+    detailed ? 'budget-panel budget-detailed' : 'budget-panel');
 }
 
-function homeBudgetLimit(name, spent, cap, estimated, incomplete) {
-  if (!cap) return '';
-  if (incomplete) return '<p class="personal-limit-caption">Лимит: нужен курс</p>';
+// Budget progress uses actual shares in the currency in which the limits are set.
+function budgetLimit(title, spent, cap, estimated, incomplete, { detailed = false, label = title } = {}) {
+  if (!cap) return detailed ? `<p class="personal-limit-caption">${title} не задан</p>` : '';
+  const limit = displayMinor(cap,'AED');
+  if (incomplete) return detailed ? `<div class="budget-limit"><p class="personal-limit-caption">${title} · ${limit}</p>
+    <p class="personal-limit-caption">Прогресс недоступен без курса</p></div>` : '<p class="personal-limit-caption">Лимит: нужен курс</p>';
   const remaining = cap - spent;
-  const tone = remaining < 0 ? 'over' : spent / cap >= .7 ? 'near' : 'ok';
-  const amount = (estimated ? '≈ ' : '') + displayMinor(Math.abs(remaining),'AED');
-  return `<progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape('Лимит '+name)}"></progress>
-    <p class="personal-limit-caption ${tone}">${remaining < 0 ? 'Сверх лимита' : 'Осталось'} <strong>${amount}</strong></p>`;
-}
-
-function budgetDistribution(finance) {
-  if (!finance.total && missingFX(finance.unconverted)) return '';
-  return `<section class="budget-section"><h3 class="budget-section-label">Кто сколько потратил</h3>
-    <p class="budget-section-hint">Своя часть общих и личных покупок</p>${paidBreakdown(finance,'shares')}</section>
-    <section class="budget-section"><h3 class="budget-section-label">Кто платил</h3>
-    <p class="budget-section-hint">Кто оплачивал покупки, независимо от доли</p>${paidBreakdown(finance)}</section>`;
-}
-
-// Limits are stored in AED, so progress uses the same AED basis as the personal cards.
-// A missing display conversion must not create a false remaining balance or overrun.
-function overallBudgetProgress(finance) {
-  const cap=toFils(trip().settings.budget||0,1);
-  if (!cap) return '';
-  const actual=displayCurrency()==='AED'?finance:finances(trip(),'AED');
-  const limitLabel=displayMinor(cap,'AED');
-  if (missingFX(actual.unconverted)) return `<section class="overall-budget-progress"><div class="overall-budget-head"><strong>Общий лимит</strong><span>${limitLabel}</span></div><p class="meta">Прогресс общего лимита недоступен без курса</p></section>`;
-  const spent=actual.total, rest=cap-spent, pct=spent/cap*100;
-  const tone=pct>100?'over':pct>=70?'near':'ok', approx=actual.estimated?'≈ ':'';
-  return `<section class="overall-budget-progress"><div class="overall-budget-head"><strong>Общий лимит</strong><span>${approx}${displayMinor(spent,'AED')} / ${limitLabel}</span></div>
-    <progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="Общий лимит"></progress>
-    <p class="personal-limit-caption ${tone}"><strong>${approx}${Math.round(pct)}%</strong> · ${rest<0?'Выше общего лимита на':'До общего лимита осталось'} ${approx}${displayMinor(Math.abs(rest),'AED')}</p></section>`;
-}
-
-function personalBudget(finance) {
-  const settings=trip().settings;
-  // Limits are stored in AED. Use the same historical rates and allocations as settlement.
-  const actual = displayCurrency()==='AED' ? finance : finances(trip(),'AED');
-  const incomplete=missingFX(actual.unconverted);
-  return panel(iconBadge('wallet')+'Личные лимиты', `<div class="grid personal-cards">
-      ${settings.names.map((name,i)=>{
-        const cap=toFils(settings.personal?.[i]||0,1), spent=actual.shares[i], remaining=cap-spent;
-        const fmt = n => displayMinor(n,'AED');
-        const percent=cap ? spent/cap*100 : 0;
-        const tone=percent>100?'over':percent>=70?'near':'ok';
-        const amount=(actual.estimatedShares[i]?'≈ ':'')+fmt(spent);
-        return `<div class="personal-limit-card"><div class="personal-limit-head"><span class="person-${i}">${avatar(name,i)}</span><strong>${escape(name)}</strong></div>
-          <span class="meta">${incomplete?'Учтено расходов':'Личные расходы'}</span><strong class="personal-limit-spent">${amount}</strong>
-          ${cap ? `<p class="personal-limit-caption">Лимит · ${fmt(cap)}</p>${incomplete?'<p class="meta">Прогресс недоступен без курса</p>':`<progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape('Лимит '+name)}"></progress><p class="personal-limit-caption ${tone}"><strong>${actual.estimatedShares[i]?'≈ ':''}${Math.round(percent)}%</strong> · ${remaining<0?'Сверх лимита':'Осталось'} ${actual.estimatedShares[i]?'≈ ':''}${fmt(Math.abs(remaining))}</p>`}` : '<p class="meta">Лимит не задан</p>'}</div>`;
-      }).join('')}
-    </div>${exchangeWarning(actual.unconverted)}`,button('Настроить','limits-settings','subtle'),'finance-limits');
+  const percent = spent / cap * 100;
+  const tone = remaining < 0 ? 'over' : percent >= 70 ? 'near' : 'ok';
+  const approx = estimated ? '≈ ' : '';
+  return `<div class="budget-limit">
+    ${detailed ? `<div class="budget-limit-head"><span>${title}</span><strong>${approx}${displayMinor(spent,'AED')} / ${limit}</strong></div>` : ''}
+    <progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape(label)}"></progress>
+    <p class="personal-limit-caption ${tone}">${detailed ? `<strong>${approx}${Math.round(percent)}%</strong> · ` : ''}${remaining < 0 ? 'Сверх лимита' : 'Осталось'} <strong>${approx}${displayMinor(Math.abs(remaining),'AED')}</strong></p>
+  </div>`;
 }
 
 // Public weather only: no trip records or personal data leave the app.
@@ -1059,22 +1013,17 @@ function expenses(finance) {
   const history = sorted(entries).reverse();
   const filtered = history.filter(item => expenseMode === 'all' || (expenseMode === 'personal' ? item.share === 0 || item.share === 100 : (item.share ?? 50) > 0 && (item.share ?? 50) < 100));
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
-  const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
-  const limit = expenseEquivalent({currency:'AED',amount:trip().settings.budget,rate:1}, displayCurrency(),trip().settings.rates);
   const potentialDuplicates = history.filter((item,i)=>history.some((other,j)=>j<i&&other.id!==item.id&&other.date===item.date&&other.currency===item.currency&&Math.round(other.amount*100)===Math.round(item.amount*100)));
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
   const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
     + (filtered.length ? filtered.map(item => expenseEntry(item, item.type)).join('') : '<p class="empty">В этой подборке пока нет расходов.</p>'), '', 'finance-history');
   return header('Расходы') + `<div class="sections expense-stack">
+      ${settlementCard(finance)}
+      ${fullHistory}
+      ${categoriesBreakdown(finance)}
       ${currencyPanel()}
+      ${budget(finance,true)}
       ${duplicateNotice}
-        <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
-          ${limit && !missingFX(finance.unconverted) ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
-          ${budgetDistribution(finance)}${exchangeWarning(finance.unconverted)}${overallBudgetProgress(finance)}</section>
-        ${settlementCard(finance)}
-        ${categoriesBreakdown(finance)}
-        ${fullHistory}
-        ${personalBudget(finance)}
     </div>`;
 }
 
@@ -1380,7 +1329,19 @@ function converterPanel() {
       ${button(manualConverter ? 'Онлайн-курс' : 'Ручной курс','converter-mode','subtle')}
     </div><a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a></div>`;
 }
-function currencyPanel(){const settings=trip().settings;return panel(iconBadge('transfer','yellow')+'Валюты',`<p class="rate-line">${escape(rateSummary())}</p><p class="rate-meta">${settings.ratesUpdatedAt?'Обновлено '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручной курс'}${settings.ratesMode==='auto'?' · авто':''} · доступно офлайн</p><details class="currency-settings-details"><summary>Настройки курса</summary><div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}${button('Настроить вручную','currency-settings','subtle')}</div></details>${settings.ratesMode==='auto'?'<a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a>':''}`,'','currency-panel');}
+function currencyPanel() {
+  const settings = trip().settings;
+  return panel(iconBadge('transfer','yellow')+'Валюты и конвертер',`
+    <div class="finance-toolbar"><span class="finance-currency-label">Валюта отчёта</span>${currencySwitch()}</div>
+    ${converterPanel()}
+    <details class="currency-settings-details"><summary>Настройки курса поездки</summary>
+      <p class="rate-line">${escape(rateSummary())}</p>
+      <p class="rate-meta">${settings.ratesUpdatedAt?'Обновлено '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручной курс'}${settings.ratesMode==='auto'?' · авто':''} · доступно офлайн</p>
+      <div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}
+        ${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}
+        ${button('Настроить вручную','currency-settings','subtle')}</div>
+    </details>`,'','currency-panel');
+}
 function paintConverter() {
   const amount = app.querySelector('#convert-amount');
   if (!amount || !state?.trip) return;
@@ -1423,7 +1384,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.5 · сборка 32',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.5 · сборка 33',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;

@@ -52,9 +52,9 @@ with sync_playwright() as pw:
  page.evaluate("window.fixtureShow('home')")
  budget=page.locator('.budget-panel')
  assert budget.locator('.paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[21000,9000]
- assert budget.locator('.home-budget-person').count()==2
+ assert budget.locator('.budget-person').count()==2
  assert budget.locator('progress').evaluate_all('(es)=>es.map(e=>[e.value,e.max])')==[[20000,20000],[9000,10000]]
- assert budget.locator('.home-budget-person .personal-limit-caption').all_text_contents()==['Сверх лимита 10 AED','Осталось 10 AED']
+ assert budget.locator('.budget-person .personal-limit-caption').all_text_contents()==['Сверх лимита 10 AED','Осталось 10 AED']
  assert not budget.locator('.payments-breakdown, .overall-budget-progress').count()
  assert not page.locator('.home-stack > .finance-limits').count()
  rendered=budget.locator('.paid-track').evaluate("""e=>({width:e.clientWidth,parts:[...e.children].map(c=>({
@@ -69,8 +69,13 @@ with sync_playwright() as pw:
  page.set_viewport_size({'width':390,'height':844})
  if os.environ.get('DUBAI_BUDGET_SCREENSHOT'):budget.screenshot(path=os.environ['DUBAI_BUDGET_SCREENSHOT'])
  page.evaluate("window.fixtureShow('expenses')")
- assert page.locator('.finance-total .payments-breakdown [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[24000,6000]
- assert page.locator('.finance-total .overall-budget-progress progress').get_attribute('value')=='25000'
+ assert page.locator('.expense-stack > .panel > .section-head h2').all_text_contents()==[
+  'Взаиморасчёты','Покупки и оплаты','Расходы по категориям','Валюты и конвертер','Бюджет поездки']
+ detailed=page.locator('.budget-detailed')
+ assert detailed.locator('.budget-paid strong').all_text_contents()==['240 AED','60 AED']
+ assert detailed.locator('.budget-overall progress').get_attribute('value')=='25000'
+ assert detailed.locator('.paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[21000,9000]
+ assert page.locator('.currency-panel #convert-result').count()==1
  cat=page.locator('.finance-categories');assert cat.locator('.category-person-bar').count()==3
  def widths(category):
   bar=cat.locator(f'[data-cat="{category}"] .category-person-bar')
@@ -89,5 +94,5 @@ with sync_playwright() as pw:
  page.set_viewport_size({'width':390,'height':844})
  if os.environ.get('DUBAI_CATEGORIES_SCREENSHOT'):cat.screenshot(path=os.environ['DUBAI_CATEGORIES_SCREENSHOT'])
  assert not violations,violations;assert not errors,errors
- print('PASS server CSP in isolated DOM fixture: visible 75/25 and 100/0 category bars, matching colors, glassy budget shares 70/30 and inline limits on home, payments 80/20 and overall limit in expenses, 7 responsive widths, no JS or style CSP errors')
+ print('PASS server CSP in isolated DOM fixture: visible 75/25 and 100/0 category bars, matching colors, glassy budget shares 70/30 and inline limits on home, separate paid amounts and overall limit in expenses, 7 responsive widths, no JS or style CSP errors')
  browser.close()
