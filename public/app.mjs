@@ -32,6 +32,7 @@ const maxImportMb = cloud ? 2 : 7;
 
 const app = document.querySelector('#app');
 const nav = document.querySelector('#nav');
+const masthead = document.querySelector('.masthead');
 const profile = document.querySelector('#profile-label');
 const assistantButton = document.querySelector('#assistant-button');
 const dialog = document.querySelector('#editor');
@@ -145,6 +146,13 @@ let mapView;
 let pointPicker;
 let activePin = '';
 let mapFilter = 'all';
+let mapPresentation = 'map';
+try { if (localStorage.getItem('dubai-together-map-view:'+appRoot.pathname)==='list') mapPresentation='list'; } catch {}
+let placeExpanded = false;
+function setMapPresentation(mode) {
+  mapPresentation=mode;
+  try { localStorage.setItem('dubai-together-map-view:'+appRoot.pathname,mode); } catch {}
+}
 let mapCamera;
 let placeResults=[];
 let assistantHistory=[];
@@ -229,7 +237,34 @@ const button = (label, action, style = '', data = '') => `<button type="button" 
 const actionData = (type, id = '') => `data-type="${type}" data-id="${id}"`;
 const safeHttp = value => { try { return ['http:', 'https:'].includes(new URL(value).protocol) ? value : ''; } catch { return ''; } };
 const external = (url, label) => safeHttp(url) ? `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>` : '';
-const navigatorButton = url => safeHttp(url) ? `<a class="btn subtle navigator-button" href="${escape(url)}" target="_blank" rel="noopener noreferrer">${icon('navigation')}<span>В навигаторе</span></a>` : '';
+function navigationTargets(point, address = '') {
+  if (validLocation(point)) {
+    const coords = `${point.lat},${point.lng}`;
+    return { native: `yandexnavi://build_route_on_map?lat_to=${encodeURIComponent(point.lat)}&lon_to=${encodeURIComponent(point.lng)}`,
+      web: `https://yandex.ru/maps/?mode=routes&rtext=${encodeURIComponent('~'+coords)}&rtt=auto` };
+  }
+  const query = String(address || '').trim();
+  return query ? { native: '', web: 'https://yandex.ru/maps/?text='+encodeURIComponent(query) } : null;
+}
+function navigatorButton(point, address = '') {
+  const target = navigationTargets(point, address);
+  return target ? `<a class="btn subtle navigator-button" href="${escape(target.web)}"${target.native ? ` data-navigator="${escape(target.native)}"` : ''} target="_blank" rel="noopener noreferrer">${icon('navigation')}<span>В навигаторе</span></a>` : '';
+}
+// Launch only on an explicit tap. A hidden page means the OS took over;
+// otherwise offer the HTTPS route after a short grace period.
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[data-navigator]');
+  if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return;
+  event.preventDefault();
+  let timer;
+  const cleanup = () => { clearTimeout(timer); document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', cleanup); };
+  const hidden = () => { if (document.hidden) cleanup(); };
+  document.addEventListener('visibilitychange', hidden);
+  window.addEventListener('pagehide', cleanup, { once:true });
+  timer = setTimeout(() => { cleanup(); if (!document.hidden) window.location.assign(link.href); }, 2000);
+  try { window.location.assign(link.dataset.navigator); } catch { cleanup(); window.location.assign(link.href); }
+});
 const placePhoto = item => validPlacePhoto(item?.photo) ? `<figure class="place-photo"><img src="${escape(item.photo.url)}" alt="${escape(item.title||'Место')}" loading="lazy" referrerpolicy="no-referrer">${photoCredit(item.photo)}</figure>` : '';
 const photoCredit = photo => `<figcaption>${escape(photo.artist)} · ${external(photo.licenseUrl,photo.license)||escape(photo.license)} · ${external(photo.source,'Wikimedia Commons')}</figcaption>`;
 const isImageFile=f=>/\.(?:jpe?g|png|webp|heic|heif)$/i.test(f?.name||'');
@@ -353,6 +388,10 @@ async function showPlaceThumbnail(img) {
 }
 
 function hydratePlaceThumbnails(root) {
+  for (const img of root.querySelectorAll('.map-remote-thumbnail')) {
+    const reveal=()=>{img.hidden=!(img.complete&&img.naturalWidth>0);};
+    img.addEventListener('load',reveal,{once:true});img.addEventListener('error',reveal,{once:true});reveal();
+  }
   for (const img of root.querySelectorAll('img[data-thumbnail-ids]')) {
     if (thumbnailObserver) thumbnailObserver.observe(img.parentElement);
     else void showPlaceThumbnail(img);
@@ -1027,7 +1066,7 @@ function expenseBrowser(finance) {
   const views = [['list','Список'],['categories','По категориям']];
   const people = [['all','Обе'],['0',names[0]],['1',names[1]]];
   const peopleFilter = `<div class="chips categories-filter" role="group" aria-label="Участницы">${people.map(([mode,label])=>
-    `<button type="button" class="chip${mode==='all'?'':' person-'+mode}" data-action="category-person" data-mode="${mode}" aria-pressed="${categoryPerson===mode}"><span>${escape(label)}</span></button>`).join('')}</div>`;
+    `<button type="button" class="chip${mode==='all'?'':' participant-filter person-'+mode}" data-action="category-person" data-mode="${mode}" aria-label="${escape(label)}" title="${escape(label)}" aria-pressed="${categoryPerson===mode}">${mode==='all'?'Обе':avatar(label,Number(mode))}</button>`).join('')}</div>`;
   return `<div class="expense-browser">
     <div class="plan-tabs expense-views" role="group" aria-label="Представление расходов">${views.map(([mode,label])=>
       `<button type="button" class="chip" data-action="expense-view" data-mode="${mode}" aria-pressed="${expenseView===mode}">${label}</button>`).join('')}</div>
@@ -1036,8 +1075,8 @@ function expenseBrowser(finance) {
 }
 
 function expenses(finance) {
-  const content = `<div class="finance-toolbar"><span class="finance-currency-label">Валюта отчёта</span>${currencySwitch()}</div>${expenseBrowser(finance)}`;
-  return header('Расходы') + `<div class="sections expense-stack">
+  const content = expenseBrowser(finance);
+  return header('Расходы',`<div class="report-currency"><span class="finance-currency-label">Валюта отчёта</span>${currencySwitch()}</div>`) + `<div class="sections expense-stack">
       ${settlementCard(finance)}
       ${budget(finance,true,content)}
       ${converterPanel()}
@@ -1227,11 +1266,12 @@ function mapCollectionRow(type, item, key = type + ':' + item.id) {
   const visual = type === 'wish' ? placeBadge(item) : iconBadge('bed', 'peach');
   const files = (item.files || []).filter(isImageFile).reverse();
   return `<button type="button" class="map-place" data-action="map-pin" data-id="${escape(key)}">
-    <span class="map-collection-visual">${files.length ? `<img data-thumbnail-ids="${escape(JSON.stringify(files.map(file=>file.id)))}" alt="" hidden>` : ''}${visual}</span>
-    <span><strong>${escape(item.title)}</strong><small>${escape(item.address || (type === 'wish' ? placeLabel(item) : labels[type]))}</small></span></button>`;
+    <span class="map-collection-visual">${files.length ? `<img data-thumbnail-ids="${escape(JSON.stringify(files.map(file=>file.id)))}" alt="" hidden>` : validPlacePhoto(item.photo)?`<img class="map-remote-thumbnail" hidden src="${escape(item.photo.url)}" alt="" referrerpolicy="no-referrer">`:''}${visual}</span>
+    <span><strong>${escape(item.title)}</strong><small>${escape([type === 'wish' ? placeLabel(item) : labels[type],item.address].filter(Boolean).join(' · '))}</small></span></button>`;
 }
 
 function mapCollectionBody() {
+  const listMode=mapPresentation==='list';
   const markers = mapMarkers();
   const linked = new Set(allMapMarkers(trip()).flatMap(marker => marker.refs.map(ref => ref.key)));
   const missing = ['bookings', 'wish'].flatMap(type => trip()[type]
@@ -1241,9 +1281,9 @@ function mapCollectionBody() {
     place.id === item.wishId || place.title.trim().toLowerCase() === item.title.trim().toLowerCase()));
   const markerRows = markers.map(marker => mapCollectionRow(marker.section,
     marker.preview || trip()[marker.section].find(item => item.id === marker.id), marker.key)).join('');
-  return `<button type="button" class="map-sheet-toggle" data-action="map-collection-toggle" aria-expanded="${mapCollectionOpen}" aria-controls="map-collection-items">
-      ${icon('arrow')}<span>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции</span></button>
-    <div id="map-collection-items" class="map-collection-items" ${mapCollectionOpen ? '' : 'hidden'}>
+  return `${listMode?`<p class="map-list-heading">${countMapCollection(trip())} мест в коллекции</p>`:`<button type="button" class="map-sheet-toggle" data-action="map-collection-toggle" aria-expanded="${mapCollectionOpen}" aria-controls="map-collection-items">
+      ${icon('arrow')}<span>${markers.length} меток · ${countMapCollection(trip())} мест в коллекции</span></button>`}
+    <div id="map-collection-items" class="map-collection-items" ${listMode||mapCollectionOpen ? '' : 'hidden'}>
       ${mapFilter === 'wish' ? mapCollection() : markerRows || '<p class="meta">Добавьте координаты в карточке места или удерживайте точку на карте.</p>'}
       ${mapFilter !== 'bookings' && legacy.length ? `<p class="meta">Места из прежних планов</p>${legacy.map(item => button('Сохранить ' + item.title, 'route-to-place', 'subtle', actionData('route',item.id))).join('')}` : ''}
       ${mapFilter !== 'wish' && missing.length ? `<p class="meta">Без координат</p>${missing.filter(({type}) => mapFilter === 'all' || mapFilter === type)
@@ -1253,12 +1293,11 @@ function mapCollectionBody() {
 
 function placeActions(item, onMap = false) {
   const point = locationOf(item);
-  const target = point ? point.lat + ',' + point.lng : item.address;
   const planned = trip().route.some(event => event.wishId === item.id);
   return `<div class="actions place-view-actions">
       ${planned ? '<span class="club-tag tone-mint">В планах</span>' : button('В планы','plan-place','primary',actionData('wish',item.id))}
       ${!onMap && point ? button('На карте','map-show','subtle',actionData('wish',item.id)) : ''}
-      ${target ? navigatorButton(maps(target)) : ''}
+      ${navigatorButton(point, item.address)}
       ${button('Изменить','edit','subtle',actionData('wish',item.id))}
     </div>`;
 }
@@ -1269,6 +1308,40 @@ function placeDetails(item, onMap = false) {
     ${onMap ? '' : placeActions(item)}`;
 }
 
+function placeHandle(action, expanded=false) {
+  return `<button type="button" class="place-drag-handle" data-action="${action}" aria-expanded="${expanded}" aria-label="${expanded?'Свернуть карточку':'Развернуть карточку'}"><span></span></button>`;
+}
+function setPlaceExpanded(expanded) {
+  placeExpanded=expanded;
+  const sheet=app.querySelector('#map-sheet[data-view="place"]');
+  if(!sheet)return;
+  sheet.classList.toggle('is-expanded',expanded);
+  const handle=sheet.querySelector('.place-drag-handle');
+  handle?.setAttribute('aria-expanded',String(expanded));
+  handle?.setAttribute('aria-label',expanded?'Свернуть карточку':'Развернуть карточку');
+}
+function setRecordExpanded(expanded) {
+  dialog.classList.toggle('place-record-expanded',expanded);
+  const handle=dialog.querySelector('.place-drag-handle');
+  handle?.setAttribute('aria-expanded',String(expanded));
+  handle?.setAttribute('aria-label',expanded?'Свернуть карточку':'Развернуть карточку');
+}
+let sheetGesture=null, suppressHandleClickUntil=0;
+document.addEventListener('pointerdown',event=>{
+  const handle=event.target.closest?.('.place-drag-handle') || (!event.target.closest?.('button,a,input,select,textarea') && event.target.closest?.('.map-selection-head, .place-record .dialog-header')?.parentElement.querySelector('.place-drag-handle'));
+  if(!handle||!event.isPrimary||event.button!==0)return;
+  sheetGesture={handle,id:event.pointerId,y:event.clientY,x:event.clientX};
+  handle.setPointerCapture?.(event.pointerId);
+});
+document.addEventListener('pointerup',event=>{
+  const g=sheetGesture;if(!g||g.id!==event.pointerId)return;sheetGesture=null;
+  const dy=event.clientY-g.y,dx=event.clientX-g.x;
+  if(Math.abs(dy)<30||Math.abs(dy)<Math.abs(dx))return;
+  suppressHandleClickUntil=performance.now()+500;
+  if(g.handle.dataset.action==='map-sheet-expand')setPlaceExpanded(dy<0);
+  else setRecordExpanded(dy<0);
+});
+document.addEventListener('pointercancel',event=>{if(sheetGesture?.id===event.pointerId)sheetGesture=null;});
 function mapSelection() {
   const marker = mapMarkerByKey(activePin);
   if (marker) return marker;
@@ -1282,12 +1355,13 @@ function paintMapSheet(focus = false) {
   const sheet = app.querySelector('#map-sheet');
   if (!sheet) return;
   const selected = mapSelection();
-  if (!selected) activePin = '';
+  if (!selected) {activePin = '';placeExpanded=false;}
+  sheet.classList.toggle('is-expanded',Boolean(selected&&placeExpanded));
   sheet.dataset.view = selected ? 'place' : 'collection';
   if (!selected) {
     thumbnailObserver?.disconnect();
     sheet.innerHTML = mapCollectionBody();
-    if (mapCollectionOpen) hydratePlaceThumbnails(sheet);
+    if (mapCollectionOpen || mapPresentation==='list') hydratePlaceThumbnails(sheet);
     if (focus) sheet.querySelector('.map-sheet-toggle')?.focus({ preventScroll: true });
     return;
   }
@@ -1296,15 +1370,15 @@ function paintMapSheet(focus = false) {
   const actions = selected.preview
     ? `${placePhoto(item)}<p class="meta">${escape(item.address || '')}</p><div class="actions">
       ${button('В вишлист','map-preview-save','primary')}${button('В планы','map-preview-plan','subtle')}
-      ${navigatorButton(maps(item.location.lat+','+item.location.lng))}</div>`
+      ${navigatorButton(item.location, item.address)}</div>`
     : isPlace ? placeDetails(item, true)
     : `${recordPhoto(item)}${note(item)}<div class="actions place-view-actions">
       ${button('Открыть бронь','record','subtle',actionData('bookings',item.id))}
-      ${selected.point ? navigatorButton(maps(selected.point.lat+','+selected.point.lng))
+      ${selected.point ? navigatorButton(selected.point, item.address)
         : button('Отметить на карте','map-edit','subtle',actionData('bookings',item.id))}</div>`;
   thumbnailObserver?.disconnect();
-  sheet.innerHTML = `<div class="map-selection-head">
-      <button type="button" class="icon-button" data-action="map-dismiss" aria-label="Назад к коллекции">${icon('arrow')}</button>
+  sheet.innerHTML = `${placeHandle('map-sheet-expand',placeExpanded)}<div class="map-selection-head">
+      <button type="button" class="icon-button" data-action="map-dismiss" aria-label="Закрыть карточку места">${icon('close')}</button>
       ${isPlace ? placeBadge(item) : iconBadge('bed','peach')}
       <div><h3>${escape(item.title)}</h3><p class="meta">${escape(isPlace ? placeLabel(item) : 'Бронирование')}</p></div>
     </div><div class="map-selection-content">${actions}</div>
@@ -1315,19 +1389,21 @@ function paintMapSheet(focus = false) {
 
 function mapPage() {
   const filters = [['all','Все'],['bookings','Отель'],['wish','Места']];
-  return `<section class="map-world"><div id="trip-map" class="interactive-map"></div>${!navigator.onLine ? '<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>' : ''}
-    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}<button type="button" class="btn subtle" data-action="map-locate" aria-label="Моё местоположение" title="Моё местоположение">${icon('pin')} Я</button></div></div><div class="map-filter-bar">${filters.map(([id,label]) => `<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
+  const listMode=mapPresentation==='list';
+  return `<section class="map-world${listMode?' map-list-mode':''}">${listMode?'':'<div id="trip-map" class="interactive-map"></div>'}${!listMode&&!navigator.onLine ? '<p class="map-offline-label">Офлайн · доступны сохранённые метки, подложка может отсутствовать</p>' : ''}
+    <div class="map-floating-top"><div class="map-title-row"><h1>Карта</h1><div class="actions">${button('Найти место','map-search','subtle')}${listMode?'':`<button type="button" class="btn subtle" data-action="map-locate" aria-label="Моё местоположение" title="Моё местоположение">${icon('pin')} Я</button>`}</div></div><div class="plan-tabs map-view-switch" role="group" aria-label="Отображение мест">${[['map','На карте'],['list','Списком']].map(([mode,label])=>`<button type="button" class="chip" data-action="map-presentation" data-mode="${mode}" aria-pressed="${mapPresentation===mode}">${icon(mode==='map'?'map':'list')}${label}</button>`).join('')}</div><div class="map-filter-bar">${filters.map(([id,label]) => `<button class="chip" data-action="map-filter-chip" data-mode="${id}" aria-pressed="${mapFilter===id}">${label}</button>`).join('')}</div></div>
     <div class="map-floating-bottom"><section id="map-sheet" class="map-sheet" aria-label="Места на карте"></section></div></section>`;
 }
 function selectMapMarker(marker, move) {
   if (!marker) return;
+  if(activePin!==marker.key)placeExpanded=false;
   activePin = marker.key;
   if (move && marker.point) mapView?.focus(marker.point);
   paintMapSheet(move);
 }
 
 function openMapSearch(){
-  edit={type:'map-search'};document.querySelector('#editor-title').textContent='Найти место на карте';
+  edit={type:'map-search'};document.querySelector('#editor-title').textContent='Найти место';
   form.innerHTML=`<label class="field">Название или адрес<input name="query" required maxlength="200" placeholder="Например, кафе в Dubai Marina"></label><div id="map-local-results"></div><div id="photo-results" aria-live="polite"></div><p class="form-error" role="alert" hidden></p>${editActions('<button type="submit" class="btn primary">Найти</button>')}`;showEditor();
 }
 function checklistPanel(){const tasks=Object.entries(trip().settings.checklist||{}).filter(([,v])=>v!==null);return panel(iconBadge('check','mint')+'Чек-лист',`<div class="checklist-items">${tasks.map(([id,t])=>`<div class="checklist-row"><button type="button" class="chip" data-action="checklist-toggle" data-id="${id}" aria-pressed="${t.done}">${icon(t.done?'check':'plus')}</button><span class="${t.done?'task-done':''}">${escape(t.title)}</span>${button('×','checklist-delete','subtle',`data-id="${id}"`)}</div>`).join('')||'<p class="meta">Добавьте вещи и задачи для поездки.</p>'}</div><form id="checklist-form" class="inline-tool"><input name="title" maxlength="150" required placeholder="Новая задача" aria-label="Новая задача"><button class="btn primary" type="submit">+</button></form>`);}
@@ -1413,16 +1489,17 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.5 · сборка 36',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.5 · сборка 38',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
 }
 
 function render() {
-  const keepMap = Boolean(state?.trip && page() === 'map' && mapView && app.querySelector('#trip-map'));
+  const keepMap = Boolean(state?.trip && page() === 'map' && mapPresentation==='map' && mapView && app.querySelector('#trip-map'));
   if (!keepMap) { mapView?.destroy(); mapView = undefined; }
   nav.hidden = !state?.trip;
+  masthead.hidden = Boolean(state?.trip && page() !== 'home');
   const name = state?.trip?.settings.names[state.slot] || '';
   profile.innerHTML = state?.trip ? avatar(name,state.slot) : '';
   profile.setAttribute('aria-label', 'Профиль');
@@ -1456,7 +1533,8 @@ function render() {
   app.querySelectorAll('.paid-track [data-paid]').forEach(segment => { segment.style.flexGrow = segment.dataset.paid; });
   app.querySelectorAll('.category-person-bar [data-share]').forEach(segment => { segment.style.flexGrow = segment.dataset.share; });
   app.querySelectorAll('[data-category-color]').forEach(row => { row.style.setProperty('--category-chart-color', row.dataset.categoryColor); });
-  if (currentPage === 'map') {
+  if (currentPage === 'map' && mapPresentation==='list') paintMapSheet();
+  if (currentPage === 'map' && mapPresentation==='map') {
     const markers = mapMarkers();
     mapView = mountMap(document.querySelector('#trip-map'), {
       markers, view: mapCamera, onMarker: marker => selectMapMarker(marker, false), onPoint: point=>openEditor('wish',undefined,{location:point}),
@@ -1518,9 +1596,36 @@ const pointLabel = point => `Метка · ${point.lat.toFixed(5)}, ${point.lng.
 // Keep the stored allocation when editing a historical non-standard expense.
 function expenseOwnership(item,names) {
   const value=item.share ?? 50;
-  const options=[[50,'Совместный · для обеих'],[100,'Личный · '+names[0]],[0,'Личный · '+names[1]]];
-  if (![0,50,100].includes(value)) options.push([value,'Сохранить прежнее распределение']);
-  return select('Для кого расход','share',value,options);
+  const ownership=value===100?'first':value===0?'second':'shared';
+  return `<div class="expense-allocation">${select('Для кого расход','ownership',ownership,[['shared','Совместный · для обеих'],['first','Личный · '+names[0]],['second','Личный · '+names[1]]])}
+    <div class="allocation-details" ${ownership==='shared'?'':'hidden'}>
+      <label class="field">Доля ${escape(names[0])}, %<input name="share" type="number" min="0" max="100" step="any" required inputmode="decimal" value="${escape(value)}"></label>
+      <div class="allocation-people" aria-live="polite">${names.map((name,i)=>`<div class="person-${i}">${avatar(name,i)}<span>${escape(name)}<strong data-allocation-person="${i}"></strong></span></div>`).join('')}</div>
+      <div class="paid-track allocation-track" aria-hidden="true"><span class="person-0"></span><span class="person-1"></span></div>
+    </div></div>`;
+}
+function paintAllocation() {
+  const share=form.elements.share, ownership=form.elements.ownership;
+  if(!share || !ownership)return;
+  const details=form.querySelector('.allocation-details');
+  details.hidden=ownership.value!=='shared';
+  const percent=share.valueAsNumber;
+  const amount=form.elements.amount?.valueAsNumber;
+  const currency=form.elements.currency?.value||'AED';
+  if(!Number.isFinite(percent)||percent<0||percent>100||!share.validity.valid){
+    details.querySelectorAll('[data-allocation-person]').forEach(el=>el.textContent='—');return;
+  }
+  const pcts=[percent,100-percent];
+  const parts=Number.isFinite(amount)&&amount>=0&&amount<=1000000 ? finances({settings:trip().settings,expenses:[{amount,currency,rate:1,payer:0,share:percent,category:'Другое',date:today()}],bookings:[],transfers:[]},currency).shares : null;
+  details.querySelectorAll('[data-allocation-person]').forEach((el,i)=>el.textContent=format.format(pcts[i])+'%'+(parts?' · '+displayMinor(parts[i],currency):''));
+  details.querySelectorAll('.allocation-track span').forEach((el,i)=>{el.style.flexGrow=String(pcts[i]);el.hidden=pcts[i]===0;});
+}
+function changeOwnership() {
+  const share=form.elements.share, ownership=form.elements.ownership;
+  if(!share||!ownership)return;
+  if(ownership.value==='shared')share.value=String(edit.sharedAllocation??50);
+  else {if(!form.querySelector('.allocation-details').hidden&&share.validity.valid)edit.sharedAllocation=Number(share.value);share.value=ownership.value==='first'?'100':'0';}
+  paintAllocation();
 }
 
 function paymentFields(type, item) {
@@ -1754,6 +1859,7 @@ function openEditor(type, id, preset = {}) {
   form.dataset.editorType = preset.quick ? 'quick-expense' : type;
   setRate(false);
   setBookingLabels();
+  paintAllocation();
   if (type === 'transfers') paintTransferFields(true);
   if (type === 'wish' && !id && validPlacePhoto(item.photo) && !(item.files||[]).some(isImageFile)) {
     const hint = document.createElement('p');
@@ -1782,9 +1888,17 @@ function openEditor(type, id, preset = {}) {
 
 function showEditor() {
   if(edit?.type!=='assistant' && form.dataset.editorType==='assistant')delete form.dataset.editorType;
+  const isPlace=edit?.type==='record'&&form.dataset.editorType==='place-record';
+  dialog.classList.toggle('place-record',isPlace);
+  dialog.classList.remove('place-record-expanded');
+  dialog.querySelector('.place-drag-handle')?.remove();
+  if(isPlace)dialog.querySelector('.dialog-header').insertAdjacentHTML('beforebegin',placeHandle('place-record-expand'));
   dialog.scrollTop = 0;
+  form.scrollTop = 0;
   if (!dialog.open) { dialog.showModal(); if(document.activeElement?.id==='close-editor')document.activeElement.blur(); }
   dialog.scrollTop = 0;
+  form.scrollTop = 0;
+  adjustSheetForKeyboard();
 }
 
 function hotelFacts(item,amount,payment){const tile=(label,date,time)=>`<div><small>${label}</small><strong>${date?escape(day(date)):'Не указано'}</strong>${time?`<span>${escape(time)}</span>`:''}</div>`;return `<section class="hotel-facts"><div class="hotel-kicker">${iconBadge('bed','peach')}<span><small>Наш отель</small><strong>${escape(item.title)}</strong></span></div><div class="hotel-dates">${tile('Заезд',item.date,item.time)}${tile('Выезд',item.end,item.endTime)}</div>${item.address?`<p>${icon('pin')} ${escape(item.address)}</p>`:''}${item.reference?`<p class="meta">Номер брони · ${escape(item.reference)}</p>`:''}<p class="meta">${escape([amount,payment].filter(Boolean).join(' · '))}</p></section>`;}
@@ -1796,6 +1910,7 @@ function openRecord(type, id) {
   document.querySelector('#editor-title').textContent = item.title;
   const isBooking = type === 'bookings';
   if (type === 'wish') {
+    form.dataset.editorType='place-record';
     form.innerHTML = placeDetails(item);
     showEditor();
     hydratePhotos(form);
@@ -2234,6 +2349,7 @@ async function saveEditor(event) {
         const currency = text('currency');
         const rate = amount ? numeric('rate') : 1;
         if (amount > 0 && !rate) throw new Error('Укажите курс к AED для этой записи.');
+        if (form.elements.share && (!form.elements.share.validity.valid || text('share')==='')) throw Error('Укажите долю от 0 до 100%.');
         Object.assign(record, { amount, currency, rate, payer: numeric('payer'), share: numeric('share') });
       }
       if (type === 'expenses') {Object.assign(record, { category: text('category'), routeId: item.routeId || '' });if(validLocation(draft.point))record.location=draft.point;}
@@ -2338,13 +2454,15 @@ function randomId() {
 form.addEventListener('input', event => { if (edit?.type==='assistant' && event.target.name==='prompt') assistantText=event.target.value; if(edit?.type==='global-search'&&event.target.name==='query')paintGlobalSearch(); });
 form.addEventListener('input', event => {
   if (edit?.type === 'transfers' && /^(?:fx|paid)-/.test(event.target.name)) paintTransferTotal();
+  if (['amount','share'].includes(event.target.name)) paintAllocation();
 });
 form.addEventListener('change', event => {
   if (edit?.type === 'transfers') {
     if (['payer','currency','allocate-legacy'].includes(event.target.name)) paintTransferFields();
     else if (/^(?:mode|apply)-/.test(event.target.name)) paintTransferTotal();
   }
-  if (event.target.name === 'currency') setRate(true);
+  if (event.target.name === 'currency') {setRate(true);paintAllocation();}
+  if (event.target.name === 'ownership') changeOwnership();
   if (event.target.name === 'placeCategory' && edit?.type === 'wish') edit.categoryChosen = true;
   if (event.target.name === 'kind') setBookingLabels();
   if (event.target.name === 'mapUrl' || event.target.name === 'link' && edit?.type !== 'bookings') {
@@ -2360,7 +2478,7 @@ form.addEventListener('change', event => {
 form.addEventListener('submit', event => {
   if (edit?.type === 'assistant') return submitAssistant(event);
   if(edit?.type==='global-search'){event.preventDefault();return paintGlobalSearch();}
-  if(edit?.type==='map-search'){event.preventDefault();const q=form.elements.query.value.trim();const matches=allMapMarkers(trip()).filter(m=>[m.title,m.address].join(' ').toLowerCase().includes(q.toLowerCase()));form.querySelector('#map-local-results').innerHTML=matches.map(m=>button(m.title,'map-search-local','subtle',`data-id="${escape(m.key)}"`)).join('');if(!navigator.onLine){form.querySelector('#photo-results').textContent='Офлайн · поиск только по сохранённым точкам';return;}const active=edit,output=form.querySelector('#photo-results'),submit=form.querySelector('[type=submit]');form.querySelector('.form-error').hidden=true;submit.disabled=true;output.textContent='Ищем…';(async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'auto'});if(edit!==active||!dialog.open)return;placeResults=result.results||[];output.innerHTML=placeResults.length?'<p class="meta">'+escape(result.provider||'')+'</p>'+placeResults.map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${validLocation(p.location)?button('На карте','map-result-preview','subtle',`data-id="${i}"`):''}${validLocation(p.location)?button('Сохранить место','place-result','subtle',`data-id="${i}"`):''}</article>`).join(''):'<p>Ничего не найдено.</p>'+external(maps(q),'Искать в Google Maps');}catch(e){if(edit===active){output.innerHTML=external(maps(q),'Искать в Google Maps');showError(form,e);}}finally{submit.disabled=false;}})();return;}
+  if(edit?.type==='map-search'){event.preventDefault();const q=form.elements.query.value.trim();const mapped=allMapMarkers(trip());const matches=[...mapped,...trip().wish.filter(w=>!mapped.some(m=>m.refs.some(r=>r.key==='wish:'+w.id))).map(w=>({...w,key:'wish:'+w.id}))].filter(m=>[m.title,m.address].join(' ').toLowerCase().includes(q.toLowerCase()));form.querySelector('#map-local-results').innerHTML=matches.map(m=>button(m.title,'map-search-local','subtle',`data-id="${escape(m.key)}"`)).join('');if(!navigator.onLine){form.querySelector('#photo-results').textContent='Офлайн · поиск только по сохранённым точкам';return;}const active=edit,output=form.querySelector('#photo-results'),submit=form.querySelector('[type=submit]');form.querySelector('.form-error').hidden=true;submit.disabled=true;output.textContent='Ищем…';(async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'auto'});if(edit!==active||!dialog.open)return;placeResults=result.results||[];output.innerHTML=placeResults.length?'<p class="meta">'+escape(result.provider||'')+'</p>'+placeResults.map((p,i)=>`<article class="smart-result"><strong>${escape(p.title)}</strong><small>${escape(p.address||'')}</small>${validLocation(p.location)?button('На карте','map-result-preview','subtle',`data-id="${i}"`):''}${validLocation(p.location)?button('Сохранить место','place-result','subtle',`data-id="${i}"`):''}</article>`).join(''):'<p>Ничего не найдено.</p>'+external(maps(q),'Искать в Google Maps');}catch(e){if(edit===active){output.innerHTML=external(maps(q),'Искать в Google Maps');showError(form,e);}}finally{submit.disabled=false;}})();return;}
   if(edit?.type==='record-photo'){
     event.preventDefault();const activeEdit=edit,submit=form.querySelector('[type=submit]'),output=form.querySelector('#photo-results');submit.disabled=true;output.textContent='Ищем…';
     (async()=>{try{const result=await api('places','POST',{query:form.elements.query.value.trim(),provider:'wiki'});if(edit!==activeEdit||!dialog.open)return;placeResults=(result.results||[]).filter(x=>validPlacePhoto(x.photo));output.innerHTML=placeResults.length?placeResults.map((p,i)=>`<article class="smart-result">${placePhoto(p)}<strong>${escape(p.title)}</strong>${button('Использовать фото','choose-record-photo','subtle',`data-id="${i}"`)}</article>`).join(''):'<p>Подходящих фото с проверенной лицензией не найдено.</p>';}catch(error){if(edit===activeEdit)output.textContent=error.message;}finally{submit.disabled=false;}})();return;
@@ -2390,6 +2508,8 @@ dialog.addEventListener('close', () => {
   pointPicker?.destroy();
   pointPicker = undefined;
   delete form.dataset.editorType;
+  dialog.classList.remove('place-record','place-record-expanded');
+  dialog.querySelector('.place-drag-handle')?.remove();
 });
 
 app.addEventListener('submit', async event => {
@@ -2483,16 +2603,19 @@ async function actions(event) {
       return;
     }
     if(action==='map-search') openMapSearch();
-    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p,...markerCategory(p)};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
+    if(action==='map-result-preview'){const p=placeResults[Number(id)];if(p&&validLocation(p.location)){setMapPresentation('map');placeExpanded=false;mapPreview={key:'preview',id:'preview',section:'wish',type:'wish',title:p.title,address:p.address,point:p.location,refs:[],preview:p,...markerCategory(p)};mapFilter='all';activePin='preview';mapCamera={center:p.location,zoom:16};dialog.close();render();mapView?.focus(p.location,16);}return;}
     if(action==='map-preview-plan'){if(mapPreview?.preview)openFoundPlace(mapPreview.preview,{planDate:'',fromMap:true});return;}
     if(action==='map-preview-save'){if(mapPreview?.preview)openFoundPlace(mapPreview.preview,{fromMap:true});return;}
     if(action==='map-locate'){if(!navigator.geolocation)throw new Error('Геолокация недоступна');navigator.geolocation.getCurrentPosition(p=>{if(page()==='map')mapView?.focus({lat:p.coords.latitude,lng:p.coords.longitude},15);},()=>notify('Не удалось получить местоположение'),{timeout:8000,maximumAge:60000});return;}
     if(action==='checklist-toggle'||action==='checklist-delete'){if(action==='checklist-delete'&&!confirm('Удалить задачу?'))return;await changeTrip(next=>{const item=next.settings.checklist?.[id];if(!item)return;next.settings.checklist={...next.settings.checklist,[id]:action==='checklist-delete'?null:{...item,done:!item.done}};});return;}
-    if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();mapView?.focus(m.point,15);}return;}
+    if(action==='map-search-local'){mapFilter='all';const m=mapMarkerByKey(id);placeExpanded=false;if(m){dialog.close();activePin=m.key;mapCamera={center:m.point,zoom:15};render();mapView?.focus(m.point,15);}else if(trip().wish.some(w=>'wish:'+w.id===id)){dialog.close();activePin=id;render();}return;}
     if(action==='map-spend'){const m=mapMarkerByKey(id);if(m)openEditor('expenses',undefined,{quick:true,date:today(),title:m.title,location:m.point,category:m.type==='food'?'Еда':'Другое'});}
-    if (action === 'map-dismiss') { activePin = ''; mapCollectionOpen = true; if (mapPreview) { mapPreview = null; render(); } paintMapSheet(true); return; }
+    if (action === 'map-presentation') {if(!['map','list'].includes(mode)||mode===mapPresentation)return;setMapPresentation(mode);activePin='';placeExpanded=false;mapPreview=null;render();return;}
+    if (action === 'map-sheet-expand') {if(performance.now()<suppressHandleClickUntil||!mapSelection())return;setPlaceExpanded(!placeExpanded);return;}
+    if (action === 'place-record-expand') {if(performance.now()>=suppressHandleClickUntil)setRecordExpanded(!dialog.classList.contains('place-record-expanded'));return;}
+    if (action === 'map-dismiss') { activePin = '';placeExpanded=false; mapCollectionOpen = true; if (mapPreview) { mapPreview = null; render(); } paintMapSheet(true); return; }
     if (action === 'map-collection-toggle') { mapCollectionOpen = !mapCollectionOpen; paintMapSheet(true); return; }
-    if(action==='map-filter-chip'){mapFilter=mode;mapPreview=null;activePin='';render();}
+    if(action==='map-filter-chip'){mapFilter=mode;mapPreview=null;activePin='';placeExpanded=false;render();}
     if (action === 'add-menu') openAddMenu(type || '', date);
     if (action === 'choose-day') {
       selectedDay = date;
@@ -2570,6 +2693,7 @@ async function actions(event) {
     if (action === 'map-edit') openEditor(type, id, { showMap: true });
     if (action === 'map-show') {
       if (dialog.open) dialog.close();
+      setMapPresentation('map');placeExpanded=false;
       mapFilter = 'all';
       activePin = type + ':' + id;
       const marker = mapMarkerByKey(activePin);
@@ -2579,7 +2703,7 @@ async function actions(event) {
     if (action === 'map-pin') {
       const marker = mapMarkerByKey(id);
       if (marker) selectMapMarker(marker, true);
-      else { activePin = id; paintMapSheet(true); }
+      else { activePin = id;placeExpanded=false;paintMapSheet(true); }
       return;
     }
     if (action === 'download') {
@@ -2735,7 +2859,7 @@ document.addEventListener('keydown', event=>{
 window.addEventListener('hashchange', () => {
   render();
   if (location.hash === '#expenses/settlement') document.getElementById('settlement')?.scrollIntoView();
-  else window.scrollTo(0, 0);
+  else app.scrollTo(0, 0);
 });
 
 let shellUpdating = false;

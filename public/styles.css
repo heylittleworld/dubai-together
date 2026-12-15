@@ -1839,3 +1839,135 @@ main.shell:not([data-section=map]) { padding-bottom: var(--dock-clearance); }
 
 .home-scene .budget-person-head .person-avatar { grid-row:auto; }
 .home-scene .budget-person-head strong { grid-column:1/-1; white-space:nowrap; }
+
+/* Build 37: viewport shell, avatar filters, expense allocation and place views.
+   Keep the existing glass tokens, and keep scroll/gesture handling local. */
+html { height:100%; overflow:hidden; overscroll-behavior:none; }
+body { position:fixed; inset:0; width:100%; height:100%; height:100dvh; min-height:0;
+  display:flex; flex-direction:column; overflow:hidden; overscroll-behavior:none; }
+body > .masthead, body > .sync-status { flex:0 0 auto; }
+body > #app { flex:1 1 0; min-height:0; width:100%; overflow-x:hidden; overflow-y:auto;
+  overscroll-behavior-y:none; -webkit-overflow-scrolling:touch; scroll-padding-bottom:var(--dock-clearance); }
+body > #app[data-section=map] { overflow:hidden; }
+body:has(#editor[open]) > #app { overflow:hidden; }
+#settlement { scroll-margin-top:12px; }
+/* Native scrolling stays available in the main content, dialog and Leaflet. */
+#app[data-section=expenses] > .section-head { align-items:flex-start; flex-wrap:wrap; gap:5px 10px; }
+#app[data-section=expenses] > .section-head .actions { margin:0; min-width:0; }
+.report-currency { display:grid; gap:2px; justify-items:end; min-width:0; }
+.report-currency .finance-currency-label { font-size:.65rem; line-height:1.2; color:#65527e; }
+#app[data-section=expenses] .report-currency .currency-switch .chip { min-width:35px; height:30px; min-height:30px; padding:3px 6px; }
+@media (max-width:355px) {
+  #app[data-section=expenses] > .section-head h1 { font-size:clamp(1.65rem,7.6vw,2rem); }
+}
+.expense-browser .categories-filter { display:flex; flex-wrap:nowrap; align-items:center; gap:6px; }
+.expense-browser .categories-filter .participant-filter { position:relative; flex:0 0 42px; width:42px;
+  min-width:42px; height:42px; min-height:42px; border-radius:50%; padding:3px; border:1px solid #fff9;
+  background:linear-gradient(145deg,#fff9,#eadff383); box-shadow:inset 0 1px 2px #fff,0 2px 6px #785a9720; }
+.expense-browser .categories-filter .participant-filter::before,
+.expense-browser .categories-filter .participant-filter .person-avatar::before { content:none; }
+.expense-browser .categories-filter .participant-filter .person-avatar { display:grid; width:30px; height:30px; flex:0 0 30px;
+  border:1px solid #fff; font-size:.76rem; overflow:hidden; }
+.expense-browser .categories-filter .participant-filter[aria-pressed=true] { border-color:var(--category-person-color);
+  background:radial-gradient(ellipse at 30% 0%,#fff,transparent 65%),var(--person-tint);
+  box-shadow:0 0 0 1px var(--category-person-color),inset 0 1px 2px #fff,0 3px 6px #72558c25; }
+.expense-browser .categories-filter .chip[data-mode=all] { white-space:nowrap; }
+.expense-allocation { display:grid; gap:6px; min-width:0; }
+.allocation-details { display:grid; gap:7px; padding:9px; border:1px solid #fffc; border-radius:17px;
+  background:linear-gradient(145deg,#ffffffad,#e9dcf5b0); box-shadow:inset 0 1px 2px #fff,0 2px 8px #73538f12; }
+.allocation-details .field { font-size:.78rem; }
+.allocation-people { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; }
+.allocation-people > div { display:flex; align-items:center; gap:5px; min-width:0; color:var(--person-ink); }
+.allocation-people .person-avatar { width:27px; height:27px; flex-basis:27px; font-size:.78rem; }
+.allocation-people > div > span:last-child { min-width:0; font-size:.72rem; overflow-wrap:anywhere; }
+.allocation-people strong { display:block; font-size:.77rem; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.allocation-track.paid-track { min-height:12px; height:12px; margin:0; }
+.allocation-track .person-0 { --track-color:#ad86db; --track-depth:#8e62bf; }
+.allocation-track .person-1 { --track-color:#eca2c5; --track-depth:#c96797; }
+/* A single data collection is rendered in either map or list mode. */
+.map-view-switch.plan-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px;
+  width:100%; margin-top:5px; padding:3px; pointer-events:auto; background:#f6effbe8; }
+.map-view-switch .chip { min-height:36px; font-size:.8rem; white-space:nowrap; padding:4px 8px; }
+.map-world .map-z-controls { top:calc(var(--safe-top) + 211px); }
+.map-world .map-offline-label { top:calc(var(--safe-top) + 195px); }
+.map-world .map-floating-bottom { --map-sheet-top:calc(var(--safe-top) + 191px); }
+.map-world.map-list-mode { background:radial-gradient(ellipse at 0% 12%,#d1c2f0,transparent 65%),linear-gradient(150deg,#eee7f6,#e0d6ed); }
+.map-list-mode .map-floating-bottom { top:calc(var(--safe-top) + 192px); display:flex; flex-direction:column; justify-content:flex-end; }
+.map-list-mode .map-sheet[data-view=collection] { height:100%; max-height:none; min-height:0; }
+.map-list-mode .map-collection-items { flex:1; padding:0 10px 12px; }
+.map-list-heading { flex:none; margin:10px 12px 4px; color:var(--muted); font-size:.79rem; }
+.map-list-mode .map-sheet .map-place { min-height:57px; background:radial-gradient(ellipse at 20% 0%,#fff,transparent 70%),linear-gradient(145deg,#fffdfef2,#eee4f8e0); }
+.map-sheet .map-place .map-collection-visual:has(.map-remote-thumbnail:not([hidden])) > .icon-badge { position:absolute; inset-inline-end:0; inset-block-end:-1px; inline-size:21px; block-size:21px; border-radius:50%; font-size:.71rem; }
+/* The drag handle owns only its own pointer gesture, leaving map pan and reading untouched. */
+.place-drag-handle { flex:0 0 28px; display:grid; place-items:center; width:100%; height:28px; min-height:28px;
+  border:0; background:transparent; padding:0; cursor:grab; touch-action:none; }
+.place-drag-handle > span { display:block; width:42px; height:5px; border-radius:99px;
+  background:linear-gradient(180deg,#cbb6e8,#9a79c5); box-shadow:0 1px 2px #fff, inset 0 1px 1px #fff8; }
+.place-drag-handle:active { cursor:grabbing; }
+.map-sheet[data-view=place] .map-selection-head { padding-top:0; }
+.map-sheet[data-view=place] .map-selection-head .icon-button > svg { transform:none; }
+.map-sheet[data-view=place] .map-selection-head .icon-button { display:grid; place-items:center; }
+.map-world .map-floating-bottom:has(.map-sheet.is-expanded) { z-index:6; }
+.map-world .map-sheet.is-expanded { height:calc(100dvh - var(--safe-top) - 65px - var(--map-sheet-bottom));
+  max-height:calc(100dvh - var(--safe-top) - 65px - var(--map-sheet-bottom)); }
+.map-sheet.is-expanded .map-selection-content { flex:1 1 auto; }
+.map-sheet.is-expanded .map-selection-content .place-photo img:not([hidden]) {
+  aspect-ratio:auto; width:100%; height:auto; max-height:min(44dvh,420px); object-fit:contain; background:#eee5f7; border-radius:15px; }
+.map-sheet .map-selection-content { flex:1 1 auto; }
+#editor.place-record[open] { display:flex; flex-direction:column; overflow:hidden; max-height:min(62dvh,calc(100dvh - var(--safe-top) - 8px)); }
+#editor.place-record .dialog-header { position:static; flex:none; padding-top:0; }
+#editor.place-record #edit-form { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior-y:contain; padding-bottom:max(12px,var(--safe-bottom)); }
+#editor.place-record #edit-form .place-photo img:not([hidden]) { max-height:165px; object-fit:cover; }
+#editor.place-record.place-record-expanded[open] { height:calc(100dvh - var(--safe-top) - 8px); max-height:calc(100dvh - var(--safe-top) - 8px); }
+#editor.place-record.place-record-expanded #edit-form .place-photo img:not([hidden]) { height:auto; max-height:min(48dvh,470px); aspect-ratio:auto; object-fit:contain; background:#eee5f7; }
+@media (max-height:640px) {
+  .map-world .map-floating-bottom { --map-sheet-top:calc(var(--safe-top) + 191px); }
+}
+
+.map-sheet[data-view=place] .map-selection-head, #editor.place-record .dialog-header { touch-action:none; }
+/* Expanded list-mode sheet must escape the compact list's top constraint. */
+.map-list-mode .map-floating-bottom { top:calc(var(--safe-top) + 211px); }
+.map-list-mode .map-floating-bottom:has(.map-sheet.is-expanded) { top:auto; }
+.map-world .map-sheet.is-expanded { flex:0 0 auto; }
+
+
+/* Build 38: breathing room, home-only masthead and safe sheet bounds. */
+.budget-detailed .expense-browser { margin-block-start:14px; gap:9px; }
+/* The shell stays fixed; only the home tab reserves space for the masthead. */
+body:has(> .masthead[hidden]) { padding-top:var(--safe-top); }
+/* Use the actual remaining main area, not offsets for the old masthead. */
+body:has(#app[data-section=map]) #sync-status { position:relative; top:auto; left:auto; transform:none; flex:none; }
+#app[data-section=map] { position:relative; }
+.map-world { position:absolute; inset:0; }
+.map-world .map-floating-top { top:8px; }
+.map-world .map-z-controls { top:157px; }
+.map-world .map-offline-label { top:151px; }
+.map-world .map-floating-bottom { top:151px; display:flex; flex-direction:column; justify-content:flex-end; min-height:0; }
+.map-world .map-sheet { max-height:min(475px,100%); }
+.map-world.map-list-mode .map-floating-bottom { top:151px; }
+.map-world.map-list-mode .map-sheet[data-view=collection] { max-height:100%; }
+.map-world .map-floating-bottom:has(.map-sheet.is-expanded) { top:8px; }
+.map-world .map-sheet.is-expanded { height:100%; max-height:100%; }
+/* Long dialogs scroll inside the available viewport. Preserve the assistant's
+   separate conversation scroller and the fullscreen map picker. */
+#editor[open]:not(:has(.location-picker[open])) {
+  display:flex; flex-direction:column; overflow:hidden; min-height:0;
+  --editor-available:calc(100dvh - var(--safe-top) - var(--keyboard-inset,0px) - 8px);
+  max-height:min(89dvh,var(--editor-available));
+}
+#editor[open]:not(:has(.location-picker[open])) > .dialog-header { flex:0 0 auto; position:relative; inset-block-start:auto; }
+#editor[open]:not(:has(.location-picker[open])) > #edit-form:not([data-editor-type=assistant]) {
+  flex:1 1 auto; min-height:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior-y:contain;
+  -webkit-overflow-scrolling:touch; align-content:start; grid-auto-rows:max-content;
+  padding-bottom:calc(12px + var(--safe-bottom)); scroll-padding-block:8px 82px;
+}
+#editor[open]:not(:has(.location-picker[open])) > #edit-form:has(> .editor-actions) { padding-bottom:0; }
+#editor[open] #edit-form .editor-actions { flex-shrink:0; padding-bottom:max(12px,var(--safe-bottom)); }
+#editor.place-record[open]:not(:has(.location-picker[open])) { max-height:min(62dvh,var(--editor-available)); }
+#editor.place-record.place-record-expanded[open]:not(:has(.location-picker[open])) { height:var(--editor-available); max-height:var(--editor-available); }
+#editor:has(#edit-form[data-editor-type=assistant])[open] { height:min(82dvh,var(--editor-available)); max-height:var(--editor-available); }
+@media (max-width:550px) {
+  #editor[open]:not(:has(.location-picker[open])) { inset-block-end:var(--keyboard-inset,0px); max-height:min(91dvh,var(--editor-available)); }
+  #editor.place-record[open]:not(:has(.location-picker[open])) { max-height:min(62dvh,var(--editor-available)); }
+  #editor.place-record.place-record-expanded[open]:not(:has(.location-picker[open])) { max-height:var(--editor-available); }
+}
