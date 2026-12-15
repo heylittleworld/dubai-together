@@ -51,15 +51,26 @@ with sync_playwright() as pw:
  violations.clear()
  page.evaluate("window.fixtureShow('home')")
  budget=page.locator('.budget-panel')
- assert budget.locator('.shares-breakdown [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[21000,9000]
- assert budget.locator('.payments-breakdown [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[24000,6000]
- assert budget.locator('.overall-budget-progress progress').get_attribute('value')=='25000'
+ assert budget.locator('.paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[21000,9000]
+ assert budget.locator('.home-budget-person').count()==2
+ assert budget.locator('progress').evaluate_all('(es)=>es.map(e=>[e.value,e.max])')==[[20000,20000],[9000,10000]]
+ assert budget.locator('.home-budget-person .personal-limit-caption').all_text_contents()==['Сверх лимита 10 AED','Осталось 10 AED']
+ assert not budget.locator('.payments-breakdown, .overall-budget-progress').count()
+ assert not page.locator('.home-stack > .finance-limits').count()
+ rendered=budget.locator('.paid-track').evaluate("""e=>({width:e.clientWidth,parts:[...e.children].map(c=>({
+   width:c.getBoundingClientRect().width, background:getComputedStyle(c).backgroundImage, color:getComputedStyle(c).backgroundColor
+ }))})""")
+ assert all(p['background'].startswith('linear-gradient') for p in rendered['parts']),rendered
+ assert rendered['parts'][0]['color']!=rendered['parts'][1]['color'],rendered
+ assert abs(rendered['parts'][0]['width']/rendered['width']-.7)<.015,rendered
  for w in [320,375,390,430,768,1024,1440]:
   page.set_viewport_size({'width':w,'height':844});assert budget.evaluate('e=>e.scrollWidth<=e.clientWidth+1'),w
   assert page.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'),w
  page.set_viewport_size({'width':390,'height':844})
  if os.environ.get('DUBAI_BUDGET_SCREENSHOT'):budget.screenshot(path=os.environ['DUBAI_BUDGET_SCREENSHOT'])
  page.evaluate("window.fixtureShow('expenses')")
+ assert page.locator('.finance-total .payments-breakdown [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[24000,6000]
+ assert page.locator('.finance-total .overall-budget-progress progress').get_attribute('value')=='25000'
  cat=page.locator('.finance-categories');assert cat.locator('.category-person-bar').count()==3
  def widths(category):
   bar=cat.locator(f'[data-cat="{category}"] .category-person-bar')
@@ -78,5 +89,5 @@ with sync_playwright() as pw:
  page.set_viewport_size({'width':390,'height':844})
  if os.environ.get('DUBAI_CATEGORIES_SCREENSHOT'):cat.screenshot(path=os.environ['DUBAI_CATEGORIES_SCREENSHOT'])
  assert not violations,violations;assert not errors,errors
- print('PASS server CSP in isolated DOM fixture: visible 75/25 and 100/0 category bars, matching colors, budget shares 70/30 vs payments 80/20, overall limit progress, 7 responsive widths, no JS or style CSP errors')
+ print('PASS server CSP in isolated DOM fixture: visible 75/25 and 100/0 category bars, matching colors, glassy budget shares 70/30 and inline limits on home, payments 80/20 and overall limit in expenses, 7 responsive widths, no JS or style CSP errors')
  browser.close()

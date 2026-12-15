@@ -33,21 +33,23 @@ with sync_playwright() as pw:
  page.wait_for_function("typeof window.fixtureShow==='function'",timeout=5000)
  assert page.locator('.budget-panel').get_by_text('Прогноз на поездку').count()==0
  assert page.locator('.brand-icon img').evaluate('e=>e.complete && e.naturalWidth===192')
- # Verify the actual rendered dashboard limits, narrow-screen layout and settings editor.
- limits=page.locator('.finance-limits')
- assert limits.count()==1 and limits.locator('progress').count()==2
- budget=page.locator('.budget-panel');assert budget.locator('.shares-breakdown').count()==1
- assert budget.locator('.payments-breakdown').count()==1
- assert budget.locator('.overall-budget-progress progress').count()==1
- assert budget.locator('.shares-breakdown .paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[51725,51725]
- assert budget.locator('.payments-breakdown .paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[93450,10000]
- assert limits.locator('.personal-limit-progress.over').count()==1
- assert limits.get_by_text('Сверх лимита',exact=False).count()==1
+ # The dashboard contains compact limits. The limits editor stays in Expenses.
+ budget=page.locator('.budget-panel')
+ assert page.locator('.home-stack > .finance-limits').count()==0
+ assert budget.locator('progress').count()==2
+ assert budget.locator('.paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[51725,51725]
+ assert budget.locator('.personal-limit-progress.over').count()==1
+ assert budget.get_by_text('Сверх лимита',exact=False).count()==1
  for w in [320,375,390,430]:
   page.set_viewport_size({'width':w,'height':844});page.wait_for_timeout(70)
-  assert limits.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-  assert limits.locator('.personal-limit-card').count()==2
+  assert budget.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+  assert budget.locator('.home-budget-person').count()==2
  page.set_viewport_size({'width':390,'height':844})
+ page.evaluate("window.fixtureShow('expenses')")
+ limits=page.locator('.finance-limits')
+ assert limits.count()==1 and limits.locator('progress').count()==2
+ assert page.locator('.finance-total .payments-breakdown .paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[93450,10000]
+ assert page.locator('.finance-total .overall-budget-progress progress').count()==1
  limits.scroll_into_view_if_needed()
  if os.environ.get('DUBAI_LIMITS_SCREENSHOT'): limits.screenshot(path=os.environ['DUBAI_LIMITS_SCREENSHOT'])
  limits.get_by_role('button',name='Настроить').click()

@@ -765,6 +765,11 @@ async function saveAvatar(file, i) {
 }
 
 // A participant's economic share is distinct from the cash paid at checkout.
+function spendingTrack(amounts, percentages, label = '') {
+  return `<div class="paid-track" ${label ? `role="img" aria-label="${escape(label)}"` : 'aria-hidden="true"'}>${amounts.map((amount,i)=>amount>0
+    ? `<span class="person-${i}" data-paid="${amount}">${percentages[i]>=9 ? percentages[i]+'%' : ''}</span>` : '').join('')}</div>`;
+}
+
 function paidBreakdown(finance, kind = 'paid') {
   const shares = kind === 'shares';
   const amounts = shares ? finance.shares : finance.paid;
@@ -775,8 +780,7 @@ function paidBreakdown(finance, kind = 'paid') {
   if (finance.total) percentages[1] = 100 - percentages[0];
   const percentLabel = shares ? (partial ? 'от учтённых трат' : 'от трат') : (partial ? 'от учтённых оплат' : 'от оплат');
   return `<div class="paid-breakdown ${shares?'shares-breakdown':'payments-breakdown'}">
-    <div class="paid-track" aria-hidden="true">${amounts.map((amount, i) => amount > 0
-      ? `<span class="person-${i}" data-paid="${amount}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
+    ${spendingTrack(amounts,percentages)}
     <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
       ${avatar(name,i)}
       <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(amounts[i],estimated[i])}</strong><small class="person-percent">${finance.total ? percentages[i]+'% '+percentLabel : 'Нет расходов'}</small></span></div>`).join('')}</div>
@@ -797,11 +801,34 @@ function tripDates() {
 }
 
 function budget(finance) {
+  const { names, personal } = trip().settings;
+  const { total, shares, estimatedShares, unconverted } = finance;
+  const actual = displayCurrency() === 'AED' ? finance : finances(trip(),'AED');
+  const firstPercent = total ? Math.round(shares[0] / total * 100) : 0;
+  const percentages = [firstPercent, total ? 100 - firstPercent : 0];
+  const trackLabel = total ? names.map((name,i)=>name+' · '+percentages[i]+'%').join(', ') : '';
   return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
-      <div><span class="meta">Фактические расходы</span><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
+    <div><strong>${subtotal(total,finance.estimated,unconverted)}</strong></div>
     </div>
-    ${budgetDistribution(finance)}${exchangeWarning(finance.unconverted)}${overallBudgetProgress(finance)}
-    `, '', 'budget-panel');
+    ${spendingTrack(shares,percentages,trackLabel ? 'Доли расходов: '+trackLabel : '')}
+    <div class="home-budget-people">${names.map((name,i)=>`<div class="home-budget-person person-${i}">
+      <div class="home-budget-person-head">${avatar(name,i)}<div>
+        <span class="person-name">${escape(name)}</span>
+        <strong>${total || !missingFX(unconverted) ? displayedTotal(shares[i],estimatedShares[i]) : '—'}</strong>
+      </div></div>
+      ${homeBudgetLimit(name,actual.shares[i],toFils(personal?.[i]||0,1),actual.estimatedShares[i],missingFX(actual.unconverted))}
+    </div>`).join('')}</div>
+    ${exchangeWarning(unconverted)}`, '', 'budget-panel');
+}
+
+function homeBudgetLimit(name, spent, cap, estimated, incomplete) {
+  if (!cap) return '';
+  if (incomplete) return '<p class="personal-limit-caption">Лимит: нужен курс</p>';
+  const remaining = cap - spent;
+  const tone = remaining < 0 ? 'over' : spent / cap >= .7 ? 'near' : 'ok';
+  const amount = (estimated ? '≈ ' : '') + displayMinor(Math.abs(remaining),'AED');
+  return `<progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape('Лимит '+name)}"></progress>
+    <p class="personal-limit-caption ${tone}">${remaining < 0 ? 'Сверх лимита' : 'Осталось'} <strong>${amount}</strong></p>`;
 }
 
 function budgetDistribution(finance) {
@@ -916,7 +943,6 @@ function home(finance) {
       <div class="trip-shortcuts">${links.map(([id, title, caption, glyph, tone, count]) => id==='bookings'&&count===1?`<button type="button" class="shortcut tone-${tone}" data-action="record" ${actionData('bookings',trip().bookings[0].id)}>${iconBadge(glyph,tone)}<strong>${title}</strong><b>${count}</b></button>`:`<a href="#${id === 'wish' ? 'map' : id}" ${id === 'wish' ? 'data-action="route-section" data-mode="map-all"' : ''} class="shortcut tone-${tone}">
         ${iconBadge(glyph, tone)}<strong>${title}</strong><b>${count}</b></a>`).join('')}</div>
       ${budget(finance)}
-      ${personalBudget(finance)}
       ${panel(iconBadge('transfer','yellow')+'Конвертер',converterPanel(),'','home-converter')}
 
       <a class="balance-card" href="#expenses/settlement">${iconBadge('transfer', 'yellow')}<span><strong>Взаиморасчёты</strong>
@@ -1397,7 +1423,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.5 · сборка 31',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.5 · сборка 32',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
