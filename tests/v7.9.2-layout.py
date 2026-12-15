@@ -36,6 +36,11 @@ with sync_playwright() as pw:
  # Verify the actual rendered dashboard limits, narrow-screen layout and settings editor.
  limits=page.locator('.finance-limits')
  assert limits.count()==1 and limits.locator('progress').count()==2
+ budget=page.locator('.budget-panel');assert budget.locator('.shares-breakdown').count()==1
+ assert budget.locator('.payments-breakdown').count()==1
+ assert budget.locator('.overall-budget-progress progress').count()==1
+ assert budget.locator('.shares-breakdown .paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[51725,51725]
+ assert budget.locator('.payments-breakdown .paid-track [data-paid]').evaluate_all('(es)=>es.map(e=>Number(e.dataset.paid))')==[93450,10000]
  assert limits.locator('.personal-limit-progress.over').count()==1
  assert limits.get_by_text('Сверх лимита',exact=False).count()==1
  for w in [320,375,390,430]:
@@ -67,6 +72,37 @@ with sync_playwright() as pw:
   dims=page.evaluate('''() => {let filters=document.querySelector('.finance-history .chips').getBoundingClientRect();let card=document.querySelector('.finance-history .ledger-entry').getBoundingClientRect();return {w:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,gap:card.top-filters.bottom};}''')
   assert dims['scroll']<=dims['w']+1,dims;assert dims['gap']>=9,dims
   print('PASS mobile width and filter gap',w,dims,flush=True)
+ page.set_viewport_size({'width':390,'height':844})
+ cat=page.locator('.finance-categories');assert cat.count()==1
+ assert cat.locator('.donut-seg').count()==2
+ assert cat.locator('.category-person-bar').count()==2
+ assert cat.locator('.category-person-bar').evaluate_all('''bars=>bars.every(b=>{const parts=[...b.children];return b.getBoundingClientRect().height>=9&&parts.length===2&&parts.every(p=>p.getBoundingClientRect().width>0&&getComputedStyle(p).backgroundColor!=='rgba(0, 0, 0, 0)')&&Math.abs(parts.reduce((w,p)=>w+p.getBoundingClientRect().width,0)-b.getBoundingClientRect().width)<1})''')
+ for person in ['0','1']:
+  cat.locator(f'[data-action="category-person"][data-mode="{person}"]').click()
+  assert cat.locator(f'[data-action="category-person"][data-mode="{person}"]').get_attribute('aria-pressed')=='true'
+  assert cat.locator('.category-row').count()==2, 'both shared categories belong to both participants'
+  assert cat.locator('.category-person-bar').count()==0
+  assert cat.locator('.donut-label').inner_text()==['Dashaa','Mashaa'][int(person)]
+  segment=cat.locator('.donut-seg[data-cat="Еда"]');segment.scroll_into_view_if_needed()
+  point=segment.evaluate("""e=>{const dash=parseFloat(e.getAttribute('stroke-dasharray')),start=-parseFloat(e.getAttribute('stroke-dashoffset'));const p=e.getPointAtLength(start+dash/2).matrixTransform(e.getScreenCTM());return {x:p.x,y:p.y};}""")
+  page.touchscreen.tap(point['x'],point['y'])
+  assert cat.locator('.category-row[data-cat="Еда"]').get_attribute('aria-expanded')=='true'
+  assert '50 AED' in cat.locator('.category-own-share').inner_text()
+  assert '100 AED' in cat.locator('.category-items .record-value').inner_text()
+  cat.locator('.category-row[data-cat="Еда"]').click();assert cat.locator('.category-items').count()==0
+  cat.locator('.donut-seg[data-cat="Еда"]').press('Enter');assert cat.locator('.category-items').count()==1
+  cat.locator('.category-row[data-cat="Еда"]').click()
+ cat.locator('[data-action="category-person"][data-mode="all"]').click()
+ assert cat.locator('.category-person-bar').count()==2
+ cat.locator('.category-row[data-cat="Проживание"]').click();assert cat.locator('.category-items').count()==1
+ for w in [320,375,390,430,768,1024,1440]:
+  page.set_viewport_size({'width':w,'height':844});page.wait_for_timeout(70)
+  assert cat.evaluate('e=>e.scrollWidth<=e.clientWidth+1'),w
+  assert page.evaluate('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'),w
+ cat.locator('.category-row[data-cat="Проживание"]').click()
+ page.set_viewport_size({'width':390,'height':844});cat.scroll_into_view_if_needed()
+ if os.environ.get('DUBAI_CATEGORIES_SCREENSHOT'):cat.screenshot(path=os.environ['DUBAI_CATEGORIES_SCREENSHOT'])
+ print('PASS category donut taps, keyboard, both participant filters, correct personal share, expansion and 7 viewport widths',flush=True)
  page.set_viewport_size({'width':390,'height':844});page.locator('.settlement-row[data-currency="AED"]').click()
  assert page.locator('select[name="payer"]').input_value()=='0';assert page.locator('select[name="currency"]').input_value()=='AED';assert page.locator('input[name="apply-AED"]').is_checked()
  assert page.locator('#close-editor').evaluate('''b=>{let s=b.querySelector('svg'),x=b.getBoundingClientRect(),y=s.getBoundingClientRect();return Math.abs(x.x+x.width/2-y.x-y.width/2)<1 && Math.abs(x.y+x.height/2-y.y-y.height/2)<1;}''')

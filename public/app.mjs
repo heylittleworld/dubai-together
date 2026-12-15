@@ -1,4 +1,4 @@
-import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, expenseEquivalent, expenseTotals, validTransferChanges, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.mjs';
+import { placeKey, placeCategories, validPlaceCategory, categories, currencies, finances, categorySpending, expenseEquivalent, expenseTotals, validTransferChanges, minor, settlementMinor, toFils, validTrip, validPlacePhoto } from './model.mjs';
 import { bookingDraft, isFood, planDraft } from './import.mjs';
 import { cloudFunctionUrl } from './config.mjs';
 import { locationFromLink, mountMap, validLocation } from './map.mjs';
@@ -135,6 +135,8 @@ let selectedDay = '';
 let foodOnly = false;
 let expenseMode = 'all';
 let expenseView = 'overview';
+let categoryPerson = 'all';
+let expandedCategory = '';
 let toastTimer;
 let writes = 0;
 let inviteLink = '';
@@ -762,17 +764,22 @@ async function saveAvatar(file, i) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-function paidBreakdown(finance) {
-  if (!finance.total && missingFX(finance.unconverted)) return '';
-  const percentages = finance.total ? [Math.round(finance.paid[0] / finance.total * 100), 0] : [0, 0];
+// A participant's economic share is distinct from the cash paid at checkout.
+function paidBreakdown(finance, kind = 'paid') {
+  const shares = kind === 'shares';
+  const amounts = shares ? finance.shares : finance.paid;
+  const estimated = shares ? finance.estimatedShares : finance.estimatedPaid;
+  const partial = missingFX(finance.unconverted);
+  if (!finance.total && partial) return '';
+  const percentages = finance.total ? [Math.round(amounts[0] / finance.total * 100), 0] : [0, 0];
   if (finance.total) percentages[1] = 100 - percentages[0];
-  return `<div class="paid-breakdown">
-    <div class="paid-track" aria-hidden="true">${finance.paid.map((paid, i) => paid > 0
-      ? `<span class="person-${i}" data-paid="${paid}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
+  const percentLabel = shares ? (partial ? 'от учтённых трат' : 'от трат') : (partial ? 'от учтённых оплат' : 'от оплат');
+  return `<div class="paid-breakdown ${shares?'shares-breakdown':'payments-breakdown'}">
+    <div class="paid-track" aria-hidden="true">${amounts.map((amount, i) => amount > 0
+      ? `<span class="person-${i}" data-paid="${amount}">${percentages[i] >= 9 ? percentages[i] + '%' : ''}</span>` : '').join('')}</div>
     <div class="paid-people">${trip().settings.names.map((name, i) => `<div class="person-${i}">
       ${avatar(name,i)}
-      <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(finance.paid[i],finance.estimatedPaid[i])}</strong><small class="person-percent">${percentages[i]}% ${missingFX(finance.unconverted)?'среди пересчитанных оплат':'от оплат'}</small>
-      ${finance.total ? `<span class="sr-only"> · ${percentages[i]}% ${missingFX(finance.unconverted)?'среди пересчитанных оплат':'от всех оплат'}</span>` : ''}</span></div>`).join('')}</div>
+      <span><span class="person-name">${escape(name)}</span><strong>${displayedTotal(amounts[i],estimated[i])}</strong><small class="person-percent">${finance.total ? percentages[i]+'% '+percentLabel : 'Нет расходов'}</small></span></div>`).join('')}</div>
   </div>`;
 }
 
@@ -790,16 +797,34 @@ function tripDates() {
 }
 
 function budget(finance) {
-  const settings = trip().settings;
-  const limit = expenseEquivalent({currency:'AED',amount:settings.budget,rate:1}, displayCurrency(),settings.rates);
-  const rest = limit === null ? null : limit - finance.total;
-  const balancedBudget = !missingFX(finance.unconverted) && limit !== null;
   return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
       <div><span class="meta">Фактические расходы</span><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
     </div>
-    ${paidBreakdown(finance)}${exchangeWarning(finance.unconverted)}
-    ${limit && balancedBudget ? `<p class="budget compact-budget-note">${rest < 0 ? 'Выше общего лимита на ' + displayMinor(-rest) : 'До общего лимита осталось ' + displayMinor(rest)}</p>` : ''}
+    ${budgetDistribution(finance)}${exchangeWarning(finance.unconverted)}${overallBudgetProgress(finance)}
     `, '', 'budget-panel');
+}
+
+function budgetDistribution(finance) {
+  if (!finance.total && missingFX(finance.unconverted)) return '';
+  return `<section class="budget-section"><h3 class="budget-section-label">Кто сколько потратил</h3>
+    <p class="budget-section-hint">Своя часть общих и личных покупок</p>${paidBreakdown(finance,'shares')}</section>
+    <section class="budget-section"><h3 class="budget-section-label">Кто платил</h3>
+    <p class="budget-section-hint">Кто оплачивал покупки, независимо от доли</p>${paidBreakdown(finance)}</section>`;
+}
+
+// Limits are stored in AED, so progress uses the same AED basis as the personal cards.
+// A missing display conversion must not create a false remaining balance or overrun.
+function overallBudgetProgress(finance) {
+  const cap=toFils(trip().settings.budget||0,1);
+  if (!cap) return '';
+  const actual=displayCurrency()==='AED'?finance:finances(trip(),'AED');
+  const limitLabel=displayMinor(cap,'AED');
+  if (missingFX(actual.unconverted)) return `<section class="overall-budget-progress"><div class="overall-budget-head"><strong>Общий лимит</strong><span>${limitLabel}</span></div><p class="meta">Прогресс общего лимита недоступен без курса</p></section>`;
+  const spent=actual.total, rest=cap-spent, pct=spent/cap*100;
+  const tone=pct>100?'over':pct>=70?'near':'ok', approx=actual.estimated?'≈ ':'';
+  return `<section class="overall-budget-progress"><div class="overall-budget-head"><strong>Общий лимит</strong><span>${approx}${displayMinor(spent,'AED')} / ${limitLabel}</span></div>
+    <progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="Общий лимит"></progress>
+    <p class="personal-limit-caption ${tone}"><strong>${approx}${Math.round(pct)}%</strong> · ${rest<0?'Выше общего лимита на':'До общего лимита осталось'} ${approx}${displayMinor(Math.abs(rest),'AED')}</p></section>`;
 }
 
 function personalBudget(finance) {
@@ -818,7 +843,7 @@ function personalBudget(finance) {
           <span class="meta">${incomplete?'Учтено расходов':'Личные расходы'}</span><strong class="personal-limit-spent">${amount}</strong>
           ${cap ? `<p class="personal-limit-caption">Лимит · ${fmt(cap)}</p>${incomplete?'<p class="meta">Прогресс недоступен без курса</p>':`<progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape('Лимит '+name)}"></progress><p class="personal-limit-caption ${tone}"><strong>${actual.estimatedShares[i]?'≈ ':''}${Math.round(percent)}%</strong> · ${remaining<0?'Сверх лимита':'Осталось'} ${actual.estimatedShares[i]?'≈ ':''}${fmt(Math.abs(remaining))}</p>`}` : '<p class="meta">Лимит не задан</p>'}</div>`;
       }).join('')}
-    </div>${exchangeWarning(actual.unconverted)}${settings.budget?`<p class="meta">Общий лимит · ${displayMinor(toFils(settings.budget,1),'AED')}</p>`:''}`,button('Настроить','limits-settings','subtle'),'finance-limits');
+    </div>${exchangeWarning(actual.unconverted)}`,button('Настроить','limits-settings','subtle'),'finance-limits');
 }
 
 // Public weather only: no trip records or personal data leave the app.
@@ -930,6 +955,75 @@ function expenseEntry(item, type, unapplied = 0) {
     </article>`;
 }
 
+// Actual expenses by category and financial owner, not the person who paid.
+const categoryChartColors = {
+  Проживание:'#d9a88d', Перелёт:'#9e76cf', Транспорт:'#72b3a0', Еда:'#d975a1',
+  Развлечения:'#c8ab59', Покупки:'#df8c67', Другое:'#7c9fca',
+};
+function categoriesBreakdown(finance) {
+  const names = trip().settings.names;
+  const currency = displayCurrency();
+  const person = categoryPerson === 'all' ? null : Number(categoryPerson);
+  const people = person === null ? [0,1] : [person];
+  const chips = [['all','Обе'],['0',names[0]],['1',names[1]]]
+    .map(([value,label])=>`<button type="button" class="chip" data-action="category-person" data-mode="${value}" aria-pressed="${categoryPerson===value}">${escape(label)}</button>`).join('');
+  const mergeMissing = maps => {
+    const result = {};
+    for (const map of maps) for (const [code,value] of Object.entries(map)) result[code]=(result[code]||0)+value;
+    return result;
+  };
+  const rows = categorySpending(trip(),currency).map(row=>({
+    ...row, value:people.reduce((sum,i)=>sum+row.persons[i],0),
+    approx:people.some(i=>row.estimated[i]), unconvertedForFilter:mergeMissing(people.map(i=>row.unconverted[i])),
+    visibleItems:row.items.filter(entry=>person===null || entry.original[person]>0),
+  })).filter(row=>row.visibleItems.length).sort((a,b)=>b.value-a.value || a.category.localeCompare(b.category,'ru'));
+  const total = person===null ? finance.total : finance.shares[person];
+  const estimated = person===null ? finance.estimated : finance.estimatedShares[person];
+  const unconverted = mergeMissing(rows.map(row=>row.unconvertedForFilter));
+  const partial = missingFX(unconverted);
+  const name = person===null ? 'Обе' : names[person];
+  const percentLabel = value => {
+    const pct = total ? value/total*100 : 0;
+    return pct>0 && pct<1 ? '<1%' : Math.round(pct)+'%';
+  };
+  let offset=0;
+  const radius=54, circumference=2*Math.PI*radius;
+  const segments = rows.filter(row=>row.value>0 && total>0).map(row=>{
+    const dash=row.value/total*circumference;
+    const start=offset;offset+=dash;
+    const label=row.category+' · '+percentLabel(row.value)+' · '+displayedTotal(row.value,row.approx);
+    return `<circle cx="70" cy="70" r="${radius}" fill="none" stroke="${categoryChartColors[row.category]}"
+      class="donut-seg" stroke-width="16" stroke-dasharray="${dash} ${Math.max(0,circumference-dash)}" stroke-dashoffset="${-start}"
+      data-action="category-toggle" data-cat="${escape(row.category)}" role="button" tabindex="0" aria-label="${escape(label)}" aria-expanded="${expandedCategory===row.category}"><title>${escape(label)}</title></circle>`;
+  }).join('');
+  const number=partial&&!total?'—':(estimated?'≈ ':'')+format.format(total/100);
+  const donut=`<div class="categories-donut-wrap"><svg class="category-donut" viewBox="0 0 140 140" role="group" aria-label="${escape('Расходы по категориям · '+name)}">
+    <circle cx="70" cy="70" r="${radius}" fill="none" stroke="var(--line,#eee6f5)" stroke-width="16"/>
+    <g transform="rotate(-90 70 70)">${segments}</g>
+    <g pointer-events="none"><text x="70" y="64" text-anchor="middle" class="donut-total"${number.length>10?' textLength="86" lengthAdjust="spacingAndGlyphs"':''}>${escape(number)}</text>
+    <text x="70" y="80" text-anchor="middle" class="donut-unit">${partial&&!total?'Нет курса':escape(currency)}</text></g>
+  </svg><p class="donut-label">${escape(partial?'Пересчитано · '+name:person===null?'Всего расходов':name)}</p></div>`;
+  const legend=rows.map(row=>{
+    const [glyph,tone]=categoryVisual[row.category]||categoryVisual.Другое;
+    const isOpen=expandedCategory===row.category;
+    const barLabel=names.map((n,i)=>n+': '+displayedTotal(row.persons[i],row.estimated[i])).join(' · ');
+    const bar=person===null&&row.total?`<span class="category-person-bar" role="img" aria-label="${escape(barLabel)}" title="${escape(barLabel)}">${row.persons.map((amount,i)=>amount>0?`<span class="person-${i}" data-share="${amount}"></span>`:'').join('')}</span>`:'';
+    const value=dayMoney({total:row.value,estimated:row.approx,unconverted:row.unconvertedForFilter});
+    const items=isOpen?`<div class="category-items">${row.visibleItems.slice().sort((a,b)=>(b.item.paidDate||b.item.date||'').localeCompare(a.item.paidDate||a.item.date||'')).map(entry=>`<div class="category-item">${person===null?'':`<p class="category-own-share">Доля ${escape(names[person])} · ${escape(displayMinor(entry.original[person],entry.item.currency))} <small>Полная покупка ниже</small></p>`}${expenseEntry(entry.item,entry.type)}</div>`).join('')}</div>`:'';
+    return `<div class="category-row-expandable tone-${tone} ${isOpen?'is-open':''}" data-category-color="${categoryChartColors[row.category]}">
+      <button type="button" class="category-row" data-action="category-toggle" data-cat="${escape(row.category)}" aria-expanded="${isOpen}">
+        ${iconBadge(glyph,tone)}<span class="category-row-info"><span class="category-row-head"><strong>${escape(row.category)}</strong><b>${escape(value)}</b></span>
+        <span class="category-row-meta"><span class="category-pct">${total&&row.value?escape(percentLabel(row.value)):row.value===0&&!missingFX(row.unconvertedForFilter)?'0%':'—'}</span>${bar}</span></span>
+      </button>${items}</div>`;
+  }).join('');
+  return panel(iconBadge('pie','mint')+'Расходы по категориям',`<div class="categories-breakdown">
+    ${donut}<div class="categories-side"><div class="chips categories-filter">${chips}</div>
+      ${partial?`<p class="meta categories-fx">Диаграмма показывает только пересчитанные суммы. ${escape(originalTotals(unconverted))} · курс недоступен.</p>`:''}
+      ${person===null&&total?`<div class="category-person-key">${names.map((n,i)=>`<span class="person-${i}"><i></i>${escape(n)}</span>`).join('')}</div>`:''}
+      <div class="categories-legend">${legend||'<p class="empty">В этой подборке пока нет расходов.</p>'}</div>
+    </div></div>`,'','finance-categories');
+}
+
 function expenses(finance) {
   const modes = [['all', 'Все'], ['shared', 'Совместные'], ['personal', 'Личные']];
   const entries = [
@@ -941,12 +1035,6 @@ function expenses(finance) {
   const filters = modes.map(([value, name]) => `<button class="chip" data-action="expense-mode" data-mode="${value}" aria-pressed="${expenseMode === value}">${name}</button>`).join('');
   const views = [['overview', 'wallet', 'Обзор'], ['list', 'list', 'Список'], ['categories', 'pie', 'Категории']];
   const limit = expenseEquivalent({currency:'AED',amount:trip().settings.budget,rate:1}, displayCurrency(),trip().settings.rates);
-  const categoriesList = panel(iconBadge('pie','mint') + 'Расходы по категориям', Object.keys(finance.byCategory).length
-    ? Object.entries(finance.byCategory).sort((a, b) => b[1] - a[1]).map(([category, amount]) => `<div class="category-row tone-${(categoryVisual[category] || categoryVisual.Другое)[1]}">
-      ${iconBadge(...(categoryVisual[category] || categoryVisual.Другое))}<div><strong>${escape(category)}</strong>
-      <progress value="${amount}" max="${finance.total}" aria-label="${escape(category)}"></progress></div><b>${displayedTotal(amount,finance.estimatedCategories[category])}</b></div>`).join('')
-    : missingFX(finance.unconverted) ? '<p class="empty">Суммы по категориям появятся после добавления курса.</p>'
-      : '<p class="empty">Категории появятся после первой оплаты.</p>', '', 'finance-categories');
   const potentialDuplicates = history.filter((item,i)=>history.some((other,j)=>j<i&&other.id!==item.id&&other.date===item.date&&other.currency===item.currency&&Math.round(other.amount*100)===Math.round(item.amount*100)));
   const duplicateNotice=potentialDuplicates.length?panel(iconBadge('info','yellow')+'Возможные дубли',`<p class="meta">Совпадают день, валюта и сумма. Это могут быть разные покупки — ничего не удалено.</p>${potentialDuplicates.map(x=>expenseEntry(x,x.type)).join('')}`,'','duplicate-panel'):'';
   const fullHistory = panel(iconBadge('wallet','pink') + 'Покупки и оплаты', `<div class="chips">${filters}</div>`
@@ -956,9 +1044,9 @@ function expenses(finance) {
       ${duplicateNotice}
         <section class="panel finance-total"><div class="finance-toolbar"><span class="finance-currency-label">Валюта</span>${currencySwitch()}</div><div class="finance-head"><div><p>Всего потрачено</p><strong>${subtotal(finance.total,finance.estimated,finance.unconverted)}</strong></div>
           ${limit && !missingFX(finance.unconverted) ? `<span class="status-pill tone-${finance.total <= limit ? 'mint' : 'pink'}">${finance.total <= limit ? 'В рамках лимита' : 'Выше лимита'}</span>` : ''}</div>
-          ${paidBreakdown(finance)}${exchangeWarning(finance.unconverted)}</section>
+          ${budgetDistribution(finance)}${exchangeWarning(finance.unconverted)}${overallBudgetProgress(finance)}</section>
         ${settlementCard(finance)}
-        ${categoriesList}
+        ${categoriesBreakdown(finance)}
         ${fullHistory}
         ${personalBudget(finance)}
     </div>`;
@@ -1309,7 +1397,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.3 · сборка 29',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.5 · сборка 31',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -1350,6 +1438,8 @@ function render() {
   if (currentPage === 'home' || currentPage === 'route') void loadWeather();
   paintConverter();hydratePhotos(app);
   app.querySelectorAll('.paid-track [data-paid]').forEach(segment => { segment.style.flexGrow = segment.dataset.paid; });
+  app.querySelectorAll('.category-person-bar [data-share]').forEach(segment => { segment.style.flexGrow = segment.dataset.share; });
+  app.querySelectorAll('[data-category-color]').forEach(row => { row.style.setProperty('--category-chart-color', row.dataset.categoryColor); });
   if (currentPage === 'map') {
     const markers = mapMarkers();
     mapView = mountMap(document.querySelector('#trip-map'), {
@@ -2338,7 +2428,7 @@ app.addEventListener('change', event => {
 });
 
 async function actions(event) {
-  const control = event.target.closest('button[data-action], a[data-action="route-section"]');
+  const control = event.target.closest('button[data-action], a[data-action="route-section"], .donut-seg[data-action="category-toggle"]');
   if (!control || !state?.trip || control.disabled) return;
   if (control.matches('a')) {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -2524,6 +2614,21 @@ async function actions(event) {
     if (action === 'food-filter') { foodOnly = !foodOnly; render(); }
     if (action === 'expense-mode') { expenseMode = mode; render(); }
     if (action === 'expense-view') { expenseView = mode; render(); }
+    if (action === 'category-person') {
+      if (!['all','0','1'].includes(mode) || categoryPerson===mode) return;
+      categoryPerson=mode; expandedCategory=''; render();
+      if (event.detail===0) app.querySelector(`.categories-filter [data-mode="${mode}"]`)?.focus({preventScroll:true});
+      return;
+    }
+    if (action === 'category-toggle') {
+      const cat=control.getAttribute('data-cat');
+      if (!categories.includes(cat)) return;
+      expandedCategory=expandedCategory===cat?'':cat; render();
+      const row=[...app.querySelectorAll('.category-row[data-cat]')].find(el=>el.dataset.cat===cat);
+      if (event.type==='keydown'||event.detail===0) row?.focus({preventScroll:true});
+      if (expandedCategory) row?.scrollIntoView({block:'nearest'});
+      return;
+    }
     if(action==='route-to-place'){const item=trip().route.find(x=>x.id===id);if(!item)return;openEditor('wish',undefined,{...item,id:undefined,date:'',location:locationOf(item),reviews:[null,null]});return;}
     if(action==='wish-picker'){edit={type:'wish-picker'};document.querySelector('#editor-title').textContent='Выбрать место';form.innerHTML=trip().wish.map(w=>button(w.title,'plan-place','subtle',actionData('wish',w.id)+` data-date="${escape(date||selectedDay)}"`)).join('')||'<p class="meta">Коллекция пока пуста.</p>';showEditor();return;}
     if (action === 'plan-place') {
@@ -2608,6 +2713,10 @@ async function actions(event) {
 }
 
 document.addEventListener('click', actions);
+document.addEventListener('keydown', event=>{
+  const segment=event.target.closest?.('.donut-seg[data-action="category-toggle"]');
+  if (segment && ['Enter',' '].includes(event.key)) { event.preventDefault(); void actions(event); }
+});
 window.addEventListener('hashchange', () => {
   render();
   if (location.hash === '#expenses/settlement') document.getElementById('settlement')?.scrollIntoView();

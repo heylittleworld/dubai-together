@@ -68,11 +68,10 @@ function expenseScaled(item, currency, rates) {
   return scaled <= maxDisplayEntry ? scaled : null;
 }
 
-function displayParts(values) {
+function displayParts(values, target = rounded(values.reduce((sum,value)=>sum+value,0n),displayScale)) {
   const result = values.map(value=>Number(value / displayScale));
   const order = values.map((value,i)=>({i,rest:value % displayScale}))
     .sort((a,b)=>a.rest===b.rest ? a.i-b.i : a.rest>b.rest ? -1 : 1);
-  const target = rounded(values.reduce((sum,value)=>sum+value,0n),displayScale);
   for (let i=0, left=target-result.reduce((sum,value)=>sum+value,0); i<left; i++) result[order[i].i]++;
   return result;
 }
@@ -158,6 +157,50 @@ export function finances(trip, currency = 'AED') {
     byCategory:Object.fromEntries(categoryNames.map((name,i)=>[name,categoryTotals[i]])), legacyUnapplied,
     estimatedCategories, estimatedPaid, estimatedShares,
     estimated: Object.keys(estimatedCategories).length > 0, unconverted };
+}
+
+// Read-only category analysis. Use the same historical conversion and source-currency
+// split as finances(), then allocate display pennies across categories per person.
+// This keeps the person filters and combined chart exactly equal to the budget totals.
+export function categorySpending(trip, currency = 'AED') {
+  const rates = trip.settings.rates;
+  const entries = [
+    ...trip.expenses.map(item => ({ item, type: 'expenses' })),
+    ...trip.bookings.filter(item => item.paid && item.amount > 0).map(item => ({ item, type: 'bookings' })),
+  ];
+  const groups = new Map();
+  for (const {item, type} of entries) {
+    const total = minor(item.amount);
+    if (!total) continue;
+    const first = firstShare(total, item.share);
+    const original = [first, total - first];
+    const category = categories.includes(item.category) ? item.category : 'Другое';
+    if (!groups.has(category)) groups.set(category, {
+      category, raw: [0n, 0n], estimated: [false, false], unconverted: [{}, {}], items: [],
+    });
+    const row = groups.get(category);
+    row.items.push({item, type, original});
+    const displayed = expenseScaled(item, currency, rates);
+    if (displayed === null) {
+      original.forEach((value,i)=>{
+        if (value) row.unconverted[i][item.currency] = (row.unconverted[i][item.currency] || 0) + value;
+      });
+      continue;
+    }
+    const convertedFirst = item.currency === currency ? BigInt(first) * displayScale
+      : displayed * BigInt(first) / BigInt(total);
+    row.raw[0] += convertedFirst;
+    row.raw[1] += displayed - convertedFirst;
+    original.forEach((value,i)=>{ row.estimated[i] ||= item.currency !== currency && value > 0; });
+  }
+  const rows = [...groups.values()];
+  const targets = displayParts([0,1].map(i=>rows.reduce((sum,row)=>sum+row.raw[i],0n)));
+  // Allocate the rounded person totals across their categories, not the payers.
+  const amounts = [0,1].map(i=>displayParts(rows.map(row=>row.raw[i]),targets[i]));
+  return rows.map(({raw,...row},index)=>{
+    const persons = amounts.map(column=>column[index]);
+    return {...row, persons, total:persons[0]+persons[1]};
+  });
 }
 
 export function forecast(trip, currency = 'AED') {

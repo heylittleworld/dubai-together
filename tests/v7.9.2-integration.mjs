@@ -29,7 +29,7 @@ const css=read('public/styles.css');assert(css.includes('.finance-history .chips
 for(const prefix of ['', 'public/']) {
  const map=read(prefix+(prefix?'map.mjs':'map.js'));
  for(const name of ['leaflet.css','leaflet.js']){const hash=createHash('sha256').update(read(prefix+'vendor/'+name,null)).digest('base64');assert(map.includes('sha256-'+hash));}
- assert(read(prefix+'sw.js').includes("'v29'"));assert(read(prefix+'sw.js').includes('favicon-32.png'));
+ assert(Number(/const CACHE = prefix \+ 'v(\d+)'/.exec(read(prefix+'sw.js'))?.[1])>=29);assert(read(prefix+'sw.js').includes('favicon-32.png'));
  for(const [name,size] of [['icon-192.png',192],['icon-512.png',512],['apple-touch-icon.png',180],['favicon-32.png',32]]){const png=read(prefix+name,null);assert.equal(png.readUInt32BE(16),size);assert.equal(png.readUInt32BE(20),size);}
  assert(read(prefix+'index.html').includes('favicon-32.png'));
 }
