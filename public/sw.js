@@ -1,6 +1,6 @@
 const scope = self.registration.scope;
 const prefix = 'dubai-together-shell-' + new URL(scope).pathname + '-';
-const CACHE = prefix + 'v33';
+const CACHE = prefix + 'v34';
 const SHELL = ['./', './index.html', './styles.css', './app.mjs', './model.mjs', './import.mjs', './config.mjs', './map.mjs', './assistant-input.mjs',
   './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png', './favicon-32.png', './dubai-skyline.webp']
   .map(path => new URL(path, scope).href);
@@ -14,7 +14,7 @@ self.addEventListener('message', event => {
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
-    .filter(key => (key.startsWith(prefix) || (new URL(scope).pathname === '/' && /^dubai-together-shell-v\d+$/.test(key))) && key !== CACHE && key !== prefix + 'v32')
+    .filter(key => (key.startsWith(prefix) || (new URL(scope).pathname === '/' && /^dubai-together-shell-v\d+$/.test(key))) && key !== CACHE && key !== prefix + 'v33')
     .map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', event => {

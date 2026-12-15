@@ -789,30 +789,29 @@ function budget(finance, detailed = false) {
   const firstPercent = total ? Math.round(shares[0] / total * 100) : 0;
   const percentages = [firstPercent, total ? 100 - firstPercent : 0];
   const trackLabel = total ? names.map((name,i)=>name+' · '+percentages[i]+'%').join(', ') : '';
-  return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="grid budget-cards">
+  return panel(iconBadge('wallet') + 'Бюджет поездки', `<div class="budget-cards budget-total">
     <div>${detailed ? '<span class="meta">Фактические расходы</span>' : ''}<strong>${subtotal(total,finance.estimated,unconverted)}</strong></div>
     </div>
     ${spendingTrack(shares,percentages,trackLabel ? 'Доли расходов: '+trackLabel : '')}
     <div class="budget-people">${names.map((name,i)=>`<div class="budget-person person-${i}">
-      <div class="budget-person-head">${avatar(name,i)}<div>
-        <span class="person-name">${escape(name)}</span>
+      <div class="budget-person-head">${avatar(name,i)}<span class="person-name">${escape(name)}</span>
         <strong>${total || !missingFX(unconverted) ? displayedTotal(shares[i],estimatedShares[i]) : '—'}</strong>
-      </div></div>
+      </div>
       ${detailed ? `<p class="budget-paid"><span>Оплатила</span> <strong>${total || !missingFX(unconverted) ? displayedTotal(finance.paid[i],finance.estimatedPaid[i]) : '—'}</strong></p>` : ''}
       ${budgetLimit('Личный лимит',actual.shares[i],toFils(personal?.[i]||0,1),actual.estimatedShares[i],incomplete,
         {detailed, label:'Лимит '+name})}
     </div>`).join('')}</div>
     ${exchangeWarning(unconverted)}
-    ${detailed ? `<div class="budget-overall">
+    ${detailed && overall>0 ? `<div class="budget-overall">
       ${budgetLimit('Общий лимит',actual.total,toFils(overall||0,1),actual.estimated,incomplete,{detailed:true})}
     </div>` : ''}`,
-    detailed ? button('Настроить лимиты','limits-settings','subtle') : '',
+    detailed ? button('Лимиты','limits-settings','subtle','aria-label="Настроить лимиты"') : '',
     detailed ? 'budget-panel budget-detailed' : 'budget-panel');
 }
 
 // Budget progress uses actual shares in the currency in which the limits are set.
 function budgetLimit(title, spent, cap, estimated, incomplete, { detailed = false, label = title } = {}) {
-  if (!cap) return detailed ? `<p class="personal-limit-caption">${title} не задан</p>` : '';
+  if (!cap) return '';
   const limit = displayMinor(cap,'AED');
   if (incomplete) return detailed ? `<div class="budget-limit"><p class="personal-limit-caption">${title} · ${limit}</p>
     <p class="personal-limit-caption">Прогресс недоступен без курса</p></div>` : '<p class="personal-limit-caption">Лимит: нужен курс</p>';
@@ -821,7 +820,7 @@ function budgetLimit(title, spent, cap, estimated, incomplete, { detailed = fals
   const tone = remaining < 0 ? 'over' : percent >= 70 ? 'near' : 'ok';
   const approx = estimated ? '≈ ' : '';
   return `<div class="budget-limit">
-    ${detailed ? `<div class="budget-limit-head"><span>${title}</span><strong>${approx}${displayMinor(spent,'AED')} / ${limit}</strong></div>` : ''}
+    ${detailed ? `<div class="budget-limit-head"><span>${title}</span><strong>${approx}${format.format(spent/100)} / ${limit}</strong></div>` : ''}
     <progress class="personal-limit-progress ${tone}" value="${Math.min(spent,cap)}" max="${cap}" aria-label="${escape(label)}"></progress>
     <p class="personal-limit-caption ${tone}">${detailed ? `<strong>${approx}${Math.round(percent)}%</strong> · ` : ''}${remaining < 0 ? 'Сверх лимита' : 'Осталось'} <strong>${approx}${displayMinor(Math.abs(remaining),'AED')}</strong></p>
   </div>`;
@@ -946,7 +945,7 @@ function categoriesBreakdown(finance) {
   const person = categoryPerson === 'all' ? null : Number(categoryPerson);
   const people = person === null ? [0,1] : [person];
   const chips = [['all','Обе'],['0',names[0]],['1',names[1]]]
-    .map(([value,label])=>`<button type="button" class="chip" data-action="category-person" data-mode="${value}" aria-pressed="${categoryPerson===value}">${escape(label)}</button>`).join('');
+    .map(([value,label])=>`<button type="button" class="chip${value==='all'?'':' person-'+value}" data-action="category-person" data-mode="${value}" aria-pressed="${categoryPerson===value}"><span>${escape(label)}</span></button>`).join('');
   const mergeMissing = maps => {
     const result = {};
     for (const map of maps) for (const [code,value] of Object.entries(map)) result[code]=(result[code]||0)+value;
@@ -992,16 +991,15 @@ function categoriesBreakdown(finance) {
     const items=isOpen?`<div class="category-items">${row.visibleItems.slice().sort((a,b)=>(b.item.paidDate||b.item.date||'').localeCompare(a.item.paidDate||a.item.date||'')).map(entry=>`<div class="category-item">${person===null?'':`<p class="category-own-share">Доля ${escape(names[person])} · ${escape(displayMinor(entry.original[person],entry.item.currency))} <small>Полная покупка ниже</small></p>`}${expenseEntry(entry.item,entry.type)}</div>`).join('')}</div>`:'';
     return `<div class="category-row-expandable tone-${tone} ${isOpen?'is-open':''}" data-category-color="${categoryChartColors[row.category]}">
       <button type="button" class="category-row" data-action="category-toggle" data-cat="${escape(row.category)}" aria-expanded="${isOpen}">
-        ${iconBadge(glyph,tone)}<span class="category-row-info"><span class="category-row-head"><strong>${escape(row.category)}</strong><b>${escape(value)}</b></span>
+        ${iconBadge(glyph,tone)}<span class="category-row-info"><span class="category-row-head"><strong>${escape(row.category)}</strong><b class="category-amount${missingFX(row.unconvertedForFilter) ? ' is-partial' : ''}">${escape(value)}</b></span>
         <span class="category-row-meta"><span class="category-pct">${total&&row.value?escape(percentLabel(row.value)):row.value===0&&!missingFX(row.unconvertedForFilter)?'0%':'—'}</span>${bar}</span></span>
       </button>${items}</div>`;
   }).join('');
   return panel(iconBadge('pie','mint')+'Расходы по категориям',`<div class="categories-breakdown">
-    ${donut}<div class="categories-side"><div class="chips categories-filter">${chips}</div>
-      ${partial?`<p class="meta categories-fx">Диаграмма показывает только пересчитанные суммы. ${escape(originalTotals(unconverted))} · курс недоступен.</p>`:''}
-      ${person===null&&total?`<div class="category-person-key">${names.map((n,i)=>`<span class="person-${i}"><i></i>${escape(n)}</span>`).join('')}</div>`:''}
-      <div class="categories-legend">${legend||'<p class="empty">В этой подборке пока нет расходов.</p>'}</div>
-    </div></div>`,'','finance-categories');
+    <div class="categories-overview">${donut}<div class="chips categories-filter">${chips}</div></div>
+    ${partial?`<p class="meta categories-fx">Диаграмма показывает только пересчитанные суммы. ${escape(originalTotals(unconverted))} · курс недоступен.</p>`:''}
+    <div class="categories-legend">${legend||'<p class="empty">В этой подборке пока нет расходов.</p>'}</div>
+  </div>`,'','finance-categories');
 }
 
 function expenses(finance) {
@@ -1316,7 +1314,7 @@ function openMapSearch(){
 function checklistPanel(){const tasks=Object.entries(trip().settings.checklist||{}).filter(([,v])=>v!==null);return panel(iconBadge('check','mint')+'Чек-лист',`<div class="checklist-items">${tasks.map(([id,t])=>`<div class="checklist-row"><button type="button" class="chip" data-action="checklist-toggle" data-id="${id}" aria-pressed="${t.done}">${icon(t.done?'check':'plus')}</button><span class="${t.done?'task-done':''}">${escape(t.title)}</span>${button('×','checklist-delete','subtle',`data-id="${id}"`)}</div>`).join('')||'<p class="meta">Добавьте вещи и задачи для поездки.</p>'}</div><form id="checklist-form" class="inline-tool"><input name="title" maxlength="150" required placeholder="Новая задача" aria-label="Новая задача"><button class="btn primary" type="submit">+</button></form>`);}
 let converterFields = { amount: '100', from: 'AED', to: 'RUB' };
 const quoteDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' });
-function converterPanel() {
+function converterPanel(compact = false) {
   const options = selected => currencies.map(c => `<option ${c === selected ? 'selected' : ''}>${c}</option>`).join('');
   return `<div class="converter-details"><div class="converter-grid">
     <label class="field">Сумма<input id="convert-amount" type="number" inputmode="decimal" min="0" step="0.01" value="${escape(converterFields.amount)}"></label>
@@ -1324,22 +1322,31 @@ function converterPanel() {
     <button type="button" class="chip convert-swap" data-action="convert-swap" aria-label="Поменять валюты местами">⇄</button>
     <label class="field">В валюту<select id="convert-to">${options(converterFields.to)}</select></label>
     <output id="convert-result" class="convert-result" aria-live="polite"></output></div>
-    <p id="convert-rate-status" class="meta" role="status"></p><div class="actions converter-actions">
+    <div class="converter-rate-line"><p id="convert-rate-status" class="meta" role="status"></p>
+      ${compact ? button('⟳','converter-refresh','subtle converter-refresh-icon','data-mode="compact" aria-label="Обновить курсы" title="Обновить курсы"') : ''}
+    </div>${compact ? '' : `<div class="actions converter-actions">
       ${button('Обновить','converter-refresh','subtle')}
       ${button(manualConverter ? 'Онлайн-курс' : 'Ручной курс','converter-mode','subtle')}
-    </div><a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a></div>`;
+    </div>`}
+    <a class="rates-attribution" href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates by ExchangeRate-API</a></div>`;
 }
 function currencyPanel() {
   const settings = trip().settings;
   return panel(iconBadge('transfer','yellow')+'Валюты и конвертер',`
     <div class="finance-toolbar"><span class="finance-currency-label">Валюта отчёта</span>${currencySwitch()}</div>
-    ${converterPanel()}
-    <details class="currency-settings-details"><summary>Настройки курса поездки</summary>
+    ${converterPanel(true)}
+    <details class="currency-settings-details"><summary>Настройки курса</summary>
+      <label class="converter-source">Курс конвертера
+        <select id="converter-source">
+          <option value="online" ${manualConverter ? '' : 'selected'}>Онлайн</option>
+          <option value="trip" ${manualConverter ? 'selected' : ''}>Курс поездки</option>
+        </select>
+      </label>
       <p class="rate-line">${escape(rateSummary())}</p>
-      <p class="rate-meta">${settings.ratesUpdatedAt?'Обновлено '+escape(settings.ratesUpdatedAt.slice(0,10)):'Ручной курс'}${settings.ratesMode==='auto'?' · авто':''} · доступно офлайн</p>
-      <div class="actions">${button('Обновить курс и включить авто','refresh-rates','subtle')}
-        ${settings.ratesMode==='auto'?button('Отключить авто','disable-auto-rates','subtle'):''}
-        ${button('Настроить вручную','currency-settings','subtle')}</div>
+      <div class="actions">
+        ${settings.ratesMode==='auto' ? button('Выключить авто','disable-auto-rates','subtle') : button('Включить авто','refresh-rates','subtle')}
+        ${button('Изменить курс','currency-settings','subtle')}
+      </div>
     </details>`,'','currency-panel');
 }
 function paintConverter() {
@@ -1358,8 +1365,16 @@ function paintConverter() {
   app.querySelector('#convert-rate-status').textContent = !navigator.onLine
     ? 'Офлайн · ' + fallback : manualConverter ? fallback : quoteError ? quoteError + ' · ' + fallback : quoteRequest ? 'Обновляем курс…' : fallback;
   const refresh = app.querySelector('[data-action="converter-refresh"]');
-  if (refresh) refresh.disabled = !navigator.onLine || Boolean(quoteRequest);
+  if (refresh) {
+    refresh.disabled = !navigator.onLine || Boolean(quoteRequest);
+    if (refresh.dataset.mode === 'compact') refresh.hidden = manualConverter && trip().settings.ratesMode !== 'auto';
+  }
 }
+app.addEventListener('change', event => {
+  if (event.target.id !== 'converter-source') return;
+  setConverterMode(event.target.value === 'trip');
+  if (!manualConverter) void updateDashboardQuote().catch(()=>{});
+});
 function setConverterMode(manual) {
   manualConverter = manual;
   try { localStorage.setItem(converterModeKey, manual ? 'manual' : 'auto'); } catch {}
@@ -1384,7 +1399,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.5 · сборка 33',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v7.9.5 · сборка 34',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -2425,6 +2440,11 @@ async function actions(event) {
   try {
     if (action === 'remove-avatar' && ['0','1'].includes(id)) { await changeTrip(next=>{next.settings.avatars={...(next.settings.avatars||{}),[id]:''};});localStorage.removeItem(avatarKey(Number(id)));return; }
     if (action === 'converter-refresh') {
+      if (mode === 'compact') {
+        const updated = trip().settings.ratesMode === 'auto' ? await refreshRates(true) : await updateDashboardQuote(true);
+        if (updated) notify('Курс обновлён');
+        return;
+      }
       setConverterMode(false);
       if (await updateDashboardQuote(true)) notify('Курс обновлён');
       return;

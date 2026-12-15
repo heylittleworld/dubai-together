@@ -13,9 +13,9 @@ trip.expenses=[item('Обед',120,0,50),item('Покупка',20,1,100)];
 trip.bookings=[{...item('Оплаченный отель',30,1,100),kind:'Отель',paid:true},{...item('Будущая бронь',400,0,50),paid:false}];
 trip.route=[{title:'План',price:1000,share:50,date:'2026-12-18'}];
 const f=finances(trip);assert.deepEqual(f.shares,[11000,6000]);assert.equal(f.total,17000);
-const ui=new Function('trip','finances','displayCurrency','missingFX','panel','iconBadge','avatar','escape','displayMinor','toFils','button','exchangeWarning','subtotal','displayedTotal',
+const ui=new Function('format','trip','finances','displayCurrency','missingFX','panel','iconBadge','avatar','escape','displayMinor','toFils','button','exchangeWarning','subtotal','displayedTotal',
   extract('function spendingTrack','const daysBetween')+extract('function budget(finance','// Public weather')+'\nreturn budget;')
-  (()=>trip,finances,()=> 'RUB',x=>Object.keys(x).length>0,(_,body)=>body,()=>'',()=>'',String,(n,c)=>`${n/100} ${c}`,toFils,()=>'',()=> '',String,(n)=>`${n/100} RUB`);
+  ({format:n=>String(n)},()=>trip,finances,()=> 'RUB',x=>Object.keys(x).length>0,(_,body)=>body,()=>'',()=>'',String,(n,c)=>`${n/100} ${c}`,toFils,()=>'',()=> '',String,(n)=>`${n/100} RUB`);
 const html=ui(finances(trip,'RUB'),true);
 assert.match(html,/Личный лимит/);
 assert.equal((html.match(/<progress/g)||[]).length,trip.settings.personal.filter(cap=>cap>0).length+(trip.settings.budget>0?1:0));
