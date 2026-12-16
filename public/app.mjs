@@ -1489,7 +1489,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v7.9.5 · сборка 38',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v8.0 · сборка 39',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;
@@ -2037,7 +2037,7 @@ function chatMarkup(value){
   }end();return out;
 }
 function assistantPayload(prompt,context,recentPlaces,history){
-  const request={prompt,mode:'auto',context:{...context,recentPlaces:recentPlaces.slice(0,6).map((p,i)=>({n:i+1,title:String(p.title||'').slice(0,160),address:String(p.address||'').slice(0,160)}))},history:history.slice(-4).map(x=>({role:x.role,content:x.content.slice(0,800)}))};
+  const request={prompt,mode:'auto',context:{...context,recentPlaces:recentPlaces.slice(0,6).map((p,i)=>({n:i+1,title:String(p.title||'').slice(0,160),address:String(p.address||'').slice(0,160)}))},history:history.slice(-12).map(x=>({role:x.role,content:x.content.slice(0,1000)}))};
   const size=()=>new TextEncoder().encode(JSON.stringify(request)).length;
   while(size()>11000&&request.history.length)request.history.shift();
   while(size()>11000&&request.context.recentPlaces.length)request.context.recentPlaces.pop();

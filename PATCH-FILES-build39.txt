@@ -1,0 +1,10 @@
+assistant-ai.mjs
+smart-search.mjs
+app.js
+public/app.mjs
+sw.js
+public/sw.js
+tests/v8-travel-assistant.mjs
+tests/v7.9.5-budget.mjs
+INSTALL-v8.0.txt
+PATCH-FILES-build39.txt

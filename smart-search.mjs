@@ -213,7 +213,7 @@ const braveCodes = new Set(['VALIDATION','INVALID_PARAMETER','INVALID_REQUEST','
 async function braveRequest(query, key, minimal = false) {
   const url = new URL('https://api.search.brave.com/res/v1/web/search');
   url.searchParams.set('q',query);
-  if (!minimal) url.searchParams.set('count','5');
+  if (!minimal) url.searchParams.set('count','8');
   const response = await fetch(url,{headers:{Accept:'application/json','X-Subscription-Token':key},signal:AbortSignal.timeout(9000),redirect:'error'});
   if (response.ok) return response.json();
   let code = '', fields = [], upstreamId = '';
@@ -244,5 +244,5 @@ export async function searchWeb(query) {
     if (error.upstreamStatus!==422) throw error;
     data=await braveRequest(publicPhrase,key,true);
   }
-  return (data.web?.results||[]).slice(0,5).map(x=>({title:clean(x.title),url:safeUrl(x.url),snippet:clean(x.description,600)})).filter(x=>x.url);
+  return (data.web?.results||[]).slice(0,8).map(x=>({title:clean(x.title),url:safeUrl(x.url),snippet:clean(x.description,1200)})).filter(x=>x.url);
 }
