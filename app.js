@@ -1489,7 +1489,7 @@ function settingsPage() {
   return header('Профиль', button('Выйти', 'logout', 'subtle')) + `<div class="sections">
     ${panel(iconBadge('calendar','lilac') + 'Даты и участницы', `<p>${escape(settings.names.join(' и '))}</p>`, button('Настроить', 'settings', 'subtle'))}
     ${panel(iconBadge('heart','pink') + 'Аватарки', avatarSettings())}
-    ${panel('Версия приложения · v8.0 · сборка 39',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
+    ${panel('Версия приложения · v8.1 · сборка 40',`<p class="meta">Обновление оболочки не удаляет локальные записи.</p>${button('Проверить обновления','check-update','subtle')}`)}
     ${panel(iconBadge('heart','pink') + 'Общий доступ', share, !state.joined && state.slot === 0 ? button('Создать приглашение', 'invite', 'primary') : '')}
     <details class="panel budget-details"><summary>Установить на телефон</summary><p>На iPhone в Safari выбери «Поделиться» → «На экран Домой». На Android в Chrome открой меню браузера и выбери установку приложения.</p></details>
     </div>`;

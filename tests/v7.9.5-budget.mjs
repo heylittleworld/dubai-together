@@ -60,5 +60,5 @@ t.expenses.pop();t.settings.budget=0;assert.doesNotMatch(ui.budget(finances(t,'A
 t.expenses=[];t.bookings=[];t.transfers=[];
 assert(!ui.budget(finances(t,'AED')).includes('data-paid='));
 assert(!extract('function categoriesBreakdown','function expenses(finance)').includes('style='));assert(app.includes("segment.style.flexGrow = segment.dataset.share"));assert(app.includes("row.style.setProperty('--category-chart-color', row.dataset.categoryColor)"));
-assert.equal(read('public/app.mjs').replace(/\.mjs(['"])/g,'.js$1'),read('app.js'));assert.equal(read('public/styles.css'),read('styles.css'));for(const prefix of ['', 'public/'])assert(read(prefix+'sw.js').includes("'v39'"));assert(app.includes('Версия приложения · v8.0 · сборка 39'));
-console.log('PASS budget: economic shares vs cash paid, exact totals, personal caps without duplicates, AED basis, transfers/plans excluded, partial FX, zero budget, CSP-safe categories, mirrored frontend and cache 39');
+assert.equal(read('public/app.mjs').replace(/\.mjs(['"])/g,'.js$1'),read('app.js'));assert.equal(read('public/styles.css'),read('styles.css'));for(const prefix of ['', 'public/'])assert(read(prefix+'sw.js').includes("'v40'"));assert(app.includes('Версия приложения · v8.1 · сборка 40'));
+console.log('PASS budget: economic shares vs cash paid, exact totals, personal caps without duplicates, AED basis, transfers/plans excluded, partial FX, zero budget, CSP-safe categories, mirrored frontend and cache 40');

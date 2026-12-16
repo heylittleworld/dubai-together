@@ -1,0 +1,11 @@
+assistant-ai.mjs
+app.js
+public/app.mjs
+sw.js
+public/sw.js
+yandex-function/handler.mjs
+tests/v8.1-assistant.mjs
+tests/v7.8-search.mjs
+tests/v7.9.5-budget.mjs
+INSTALL-v8.1.txt
+PATCH-FILES-build40.txt

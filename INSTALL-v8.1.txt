@@ -1,0 +1,21 @@
+Dubai Together v8.1 / build 40 (overlay for build 39)
+Install in project root. Keep existing data, secrets, database, and service account.
+
+Changed architecture: ordinary questions use travel_chat (reply/searchTool/searchQuery only, no drafts). Explicit record requests retain the existing confirmed draft pipeline. Web search receives a public query, and synthesis retains trip context. Geographic lookup is not required for restaurant advice or translation. Existing direct map searches and exact finances remain supported. Cloud headers now identify release 8.1/build 40. Browser cache v40.
+
+Tests (simulated external providers, not live credentials):
+node tests/v8.1-assistant.mjs
+node tests/v8-travel-assistant.mjs
+node tests/v7.8-search.mjs
+node tests/v7.9.2-integration.mjs
+node tests/v7.9.3-limits-assistant.mjs
+node tests/v7.9.5-budget.mjs
+node tests/finance-stress.mjs
+node tests/v6-offline.mjs
+node tests/v7-http.mjs
+node prepare-cloud.mjs --server-only
+node --check dist/yandex-function/index.js
+
+Deploy the generated dist/yandex-function/index.js to the existing dubai-together-api, Node.js 22, index.handler. Use a 60-second timeout. Preserve all environment variables, Lockbox secrets, Supabase settings and service account. No new key or new search provider is required for this patch. Publish the frontend separately using existing GitHub Pages pipeline.
+
+Important: real Brave and Yandex access/model quality cannot be verified without deployed credentials. Inspect the cloud logs for Dubai Together assistant and Brave Search rejected request; they contain route/model/source count and error status, not query text or keys. Smoke-test on the deployed PWA. No deployment was performed.
